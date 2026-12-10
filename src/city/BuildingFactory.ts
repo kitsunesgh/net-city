@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { BuildingCategory, DistrictType } from '../../shared/types.ts';
 import { CATEGORY_STYLES } from './themes.ts';
-import { getFacadeTextures } from './textures.ts';
+import { createLabelSprite, getFacadeTextures } from './textures.ts';
 
 export interface CityBuildingInstance {
   id: string;
@@ -10,20 +10,17 @@ export interface CityBuildingInstance {
   group: THREE.Group;
   towerPivot: THREE.Group;
   rooftopGroup: THREE.Group;
-  trimMat: THREE.MeshStandardMaterial;
-  towerMat: THREE.MeshStandardMaterial;
-  haloRing: THREE.Mesh;
+  labelSprite: THREE.Sprite;
+  labelTitle: string;
+  labelSub: string;
   alarmGroup: THREE.Group;
-  alarmBeamGroup: THREE.Group;
-  alarmWave: THREE.Mesh;
-  alarmWaveMat: THREE.MeshBasicMaterial;
-  alarmDomeMat: THREE.MeshStandardMaterial;
-  alarmLight: THREE.PointLight;
+  alarmBeaconMat: THREE.MeshStandardMaterial;
+  alarmRing: THREE.Mesh;
+  alarmRingMat: THREE.MeshBasicMaterial;
   baseFootprint: number;
   currentHeight: number;
   targetHeight: number;
   hasAlert: boolean;
-  activity: number; // 0..1
   anchorWorld: THREE.Vector3;
   position: THREE.Vector3;
 }
@@ -32,230 +29,281 @@ export function createCityBuilding(params: {
   id: string;
   district: DistrictType;
   category: BuildingCategory;
+  labelTitle: string;
+  labelSub: string;
   position: THREE.Vector3;
   footprint: number;
   initialHeight: number;
   variant: number;
-  isLightTheme: boolean;
+  isNight: boolean;
+  isSelfPc?: boolean;
 }): CityBuildingInstance {
-  const { id, district, category, position, footprint, initialHeight, variant, isLightTheme } = params;
+  const {
+    id,
+    district,
+    category,
+    labelTitle,
+    labelSub,
+    position,
+    footprint,
+    initialHeight,
+    variant,
+    isNight,
+    isSelfPc,
+  } = params;
+
   const style = CATEGORY_STYLES[category];
   const group = new THREE.Group();
   group.position.copy(position);
   group.userData = { buildingId: id, district };
 
-  const podiumHeight = 0.36;
+  const podiumHeight = 0.24;
 
-  // 1. Architectural Podium Base
+  // 1. Concrete Foundation / Courtyard Base
   const podiumMat = new THREE.MeshStandardMaterial({
-    color: isLightTheme ? 0xcad6e4 : 0x10182b,
-    roughness: 0.45,
-    metalness: 0.55,
+    color: isNight ? 0x374151 : 0xcbc6bc,
+    roughness: 0.85,
+    metalness: 0.08,
   });
-  const podiumGeo = new THREE.BoxGeometry(footprint * 1.14, podiumHeight, footprint * 1.14);
-  const podium = new THREE.Mesh(podiumGeo, podiumMat);
+  const podium = new THREE.Mesh(
+    new THREE.BoxGeometry(footprint * 1.12, podiumHeight, footprint * 1.12),
+    podiumMat,
+  );
   podium.position.y = podiumHeight / 2;
   podium.castShadow = true;
   podium.receiveShadow = true;
   podium.userData = { buildingId: id, district };
   group.add(podium);
 
-  // Glowing perimeter neon trim around the podium
-  const trimMat = new THREE.MeshStandardMaterial({
-    color: style.accentNum,
-    emissive: style.accentNum,
-    emissiveIntensity: isLightTheme ? 0.55 : 1.75,
-    roughness: 0.2,
-    metalness: 0.2,
-  });
-  const trimGeo = new THREE.BoxGeometry(footprint * 1.17, 0.075, footprint * 1.17);
-  const trim = new THREE.Mesh(trimGeo, trimMat);
-  trim.position.y = podiumHeight - 0.03;
-  group.add(trim);
-
-  // 2. Scalable Tower Body Pivot (scales smoothly on Y)
+  // 2. Main Architectural Building Body
   const towerPivot = new THREE.Group();
   towerPivot.position.y = podiumHeight;
   group.add(towerPivot);
 
-  const textures = getFacadeTextures(category, variant, isLightTheme);
-  const towerMat = new THREE.MeshStandardMaterial({
+  const textures = getFacadeTextures(category, variant, isNight);
+  const bodyMat = new THREE.MeshStandardMaterial({
     map: textures.map,
     emissiveMap: textures.emissiveMap,
-    emissive: new THREE.Color(0xffffff),
-    emissiveIntensity: isLightTheme ? 0.35 : 1.2,
-    roughness: 0.32,
-    metalness: 0.48,
+    emissive: new THREE.Color(isNight ? 0xffdfa0 : 0x000000),
+    emissiveIntensity: isNight ? 0.65 : 0,
+    roughness: 0.72,
+    metalness: 0.12,
   });
 
-  const bodyGeo = new THREE.BoxGeometry(footprint, 1, footprint);
-  bodyGeo.translate(0, 0.5, 0);
-  const mainBody = new THREE.Mesh(bodyGeo, towerMat);
-  mainBody.castShadow = true;
-  mainBody.receiveShadow = true;
-  mainBody.userData = { buildingId: id, district };
-  towerPivot.add(mainBody);
+  if (category === 'router') {
+    // Civic Telecom / Modem Tower — octagonal concrete tower base
+    const baseBody = new THREE.Mesh(
+      new THREE.CylinderGeometry(footprint * 0.48, footprint * 0.56, 1, 8),
+      bodyMat,
+    );
+    baseBody.position.y = 0.5;
+    baseBody.castShadow = true;
+    baseBody.receiveShadow = true;
+    baseBody.userData = { buildingId: id, district };
+    towerPivot.add(baseBody);
+  } else {
+    const mainGeo = new THREE.BoxGeometry(footprint, 1, footprint);
+    mainGeo.translate(0, 0.5, 0);
+    const mainBody = new THREE.Mesh(mainGeo, bodyMat);
+    mainBody.castShadow = true;
+    mainBody.receiveShadow = true;
+    mainBody.userData = { buildingId: id, district };
+    towerPivot.add(mainBody);
 
-  // Secondary architectural setback wing for skyline variety
-  if (category === 'storage') {
-    // Vertical corner monolith fins
-    const finGeo = new THREE.BoxGeometry(footprint * 0.14, 1.02, footprint * 1.08);
-    finGeo.translate(0, 0.5, 0);
-    const finMat = new THREE.MeshStandardMaterial({
-      color: isLightTheme ? 0x94a3b8 : 0x1b263b,
-      roughness: 0.35,
-      metalness: 0.72,
-    });
-    const finL = new THREE.Mesh(finGeo, finMat);
-    finL.position.x = -footprint * 0.44;
-    const finR = new THREE.Mesh(finGeo, finMat);
-    finR.position.x = footprint * 0.44;
-    towerPivot.add(finL, finR);
-  } else if (variant % 2 === 0) {
-    const wingGeo = new THREE.BoxGeometry(footprint * 0.72, 0.62, footprint * 0.72);
-    wingGeo.translate(0, 0.31, 0);
-    const wing = new THREE.Mesh(wingGeo, towerMat);
-    wing.position.set(footprint * 0.22, 0, footprint * 0.16);
-    wing.castShadow = true;
-    wing.receiveShadow = true;
-    wing.userData = { buildingId: id, district };
-    towerPivot.add(wing);
+    // Architectural side wing for office buildings so skyline feels real & organic
+    if (district === 'apps' && variant % 2 === 0) {
+      const wingGeo = new THREE.BoxGeometry(footprint * 0.68, 0.58, footprint * 0.65);
+      wingGeo.translate(0, 0.29, 0);
+      const wing = new THREE.Mesh(wingGeo, bodyMat);
+      wing.position.set(footprint * 0.24, 0, footprint * 0.18);
+      wing.castShadow = true;
+      wing.receiveShadow = true;
+      wing.userData = { buildingId: id, district };
+      towerPivot.add(wing);
+    }
   }
 
-  // 3. Rooftop Group (tracks exact top of building without stretching vertically!)
+  // 3. Rooftop Architectural Details
   const rooftopGroup = new THREE.Group();
   group.add(rooftopGroup);
 
-  const roofCapMat = new THREE.MeshStandardMaterial({
-    color: isLightTheme ? 0xdbe6f2 : 0x142038,
-    roughness: 0.4,
-    metalness: 0.65,
+  const roofMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(style.roofHex),
+    roughness: 0.78,
+    metalness: 0.12,
+  });
+  const metalMat = new THREE.MeshStandardMaterial({
+    color: isNight ? 0x64748b : 0x94a3b8,
+    roughness: 0.45,
+    metalness: 0.6,
   });
 
-  // Stepped crown penthouse
-  const crownH = 0.32;
-  const crownGeo = new THREE.BoxGeometry(footprint * 0.76, crownH, footprint * 0.76);
-  const crown = new THREE.Mesh(crownGeo, roofCapMat);
-  crown.position.y = crownH / 2;
-  crown.castShadow = true;
-  crown.userData = { buildingId: id, district };
-  rooftopGroup.add(crown);
+  let roofTopY = 0.35;
 
-  // Glowing cornice collar on roof
-  const corniceGeo = new THREE.BoxGeometry(footprint * 1.02, 0.08, footprint * 1.02);
-  const cornice = new THREE.Mesh(corniceGeo, trimMat);
-  cornice.position.y = 0.04;
-  rooftopGroup.add(cornice);
+  if (category === 'router') {
+    // Modem / Router Observation Deck + Steel Broadcast Mast + Dish
+    const deck = new THREE.Mesh(
+      new THREE.CylinderGeometry(footprint * 0.68, footprint * 0.52, 0.42, 8),
+      roofMat,
+    );
+    deck.position.y = 0.21;
+    deck.castShadow = true;
+    deck.userData = { buildingId: id, district };
+    rooftopGroup.add(deck);
 
-  // Rooftop antennas / data spires
-  const mastMat = new THREE.MeshStandardMaterial({
-    color: 0x94a3b8,
-    metalness: 0.85,
-    roughness: 0.2,
-  });
-
-  if (category === 'storage') {
-    // Vault spire + top status crystal
-    const spireH = 0.85;
-    const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.12, spireH, 6), mastMat);
-    spire.position.y = crownH + spireH / 2;
-    rooftopGroup.add(spire);
-
-    const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), trimMat);
-    crystal.position.y = crownH + spireH + 0.15;
-    rooftopGroup.add(crystal);
-  } else {
-    // Dual communication masts + glowing beacon tip
-    const mastH = 0.7 + (variant % 3) * 0.28;
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.045, mastH, 6), mastMat);
-    mast.position.set(footprint * 0.16, crownH + mastH / 2, -footprint * 0.14);
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.14, 2.3, 6), metalMat);
+    mast.position.y = 0.42 + 1.15;
+    mast.castShadow = true;
     rooftopGroup.add(mast);
 
-    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 8), trimMat);
-    tip.position.set(footprint * 0.16, crownH + mastH, -footprint * 0.14);
+    // Red-and-white aviation tip
+    const tip = new THREE.Mesh(
+      new THREE.SphereGeometry(0.14, 10, 10),
+      new THREE.MeshStandardMaterial({
+        color: 0xdc2626,
+        emissive: 0xdc2626,
+        emissiveIntensity: 0.7,
+      }),
+    );
+    tip.position.y = 0.42 + 2.35;
     rooftopGroup.add(tip);
 
-    // Secondary short dish / HVAC box
+    // Two microwave relay dishes
+    const dishGeo = new THREE.CylinderGeometry(0.28, 0.06, 0.12, 12);
+    dishGeo.rotateZ(Math.PI / 2);
+    const dish1 = new THREE.Mesh(dishGeo, metalMat);
+    dish1.position.set(0.26, 1.4, 0);
+    const dish2 = new THREE.Mesh(dishGeo, metalMat);
+    dish2.position.set(-0.26, 1.7, 0.12);
+    dish2.rotation.y = Math.PI;
+    rooftopGroup.add(dish1, dish2);
+    roofTopY = 2.9;
+  } else if (category === 'lan-device' && !isSelfPc) {
+    // Realistic pitched terracotta/slate residential roof!
+    const pitchedRoof = new THREE.Mesh(
+      new THREE.ConeGeometry(footprint * 0.78, 0.85, 4),
+      roofMat,
+    );
+    pitchedRoof.rotation.y = Math.PI / 4;
+    pitchedRoof.position.y = 0.425;
+    pitchedRoof.castShadow = true;
+    pitchedRoof.userData = { buildingId: id, district };
+    rooftopGroup.add(pitchedRoof);
+
+    // Small chimney
+    const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.45, 0.22), podiumMat);
+    chimney.position.set(footprint * 0.22, 0.55, -footprint * 0.14);
+    chimney.castShadow = true;
+    rooftopGroup.add(chimney);
+    roofTopY = 1.0;
+  } else if (category === 'storage') {
+    // Industrial Archive / Warehouse Roof with Skylight Monitors
+    const parapet = new THREE.Mesh(
+      new THREE.BoxGeometry(footprint * 1.03, 0.16, footprint * 1.03),
+      roofMat,
+    );
+    parapet.position.y = 0.08;
+    rooftopGroup.add(parapet);
+
+    const skylightMat = new THREE.MeshStandardMaterial({
+      color: isNight ? 0x475569 : 0x93b5cc,
+      roughness: 0.3,
+      metalness: 0.25,
+    });
+    for (let s = -1; s <= 1; s += 2) {
+      const bay = new THREE.Mesh(
+        new THREE.BoxGeometry(footprint * 0.78, 0.22, footprint * 0.26),
+        skylightMat,
+      );
+      bay.position.set(0, 0.24, s * footprint * 0.22);
+      bay.castShadow = true;
+      rooftopGroup.add(bay);
+    }
+    roofTopY = 0.55;
+  } else {
+    // Office / App Building Roof (parapet + mechanical penthouse + HVAC units + subtle antenna)
+    const parapet = new THREE.Mesh(
+      new THREE.BoxGeometry(footprint * 1.03, 0.14, footprint * 1.03),
+      roofMat,
+    );
+    parapet.position.y = 0.07;
+    rooftopGroup.add(parapet);
+
+    const penthouse = new THREE.Mesh(
+      new THREE.BoxGeometry(footprint * 0.56, 0.34, footprint * 0.56),
+      roofMat,
+    );
+    penthouse.position.set(-footprint * 0.08, 0.24, -footprint * 0.08);
+    penthouse.castShadow = true;
+    penthouse.userData = { buildingId: id, district };
+    rooftopGroup.add(penthouse);
+
     const hvac = new THREE.Mesh(
       new THREE.BoxGeometry(footprint * 0.26, 0.18, footprint * 0.22),
-      roofCapMat,
+      metalMat,
     );
-    hvac.position.set(-footprint * 0.18, crownH + 0.09, footprint * 0.15);
+    hvac.position.set(footprint * 0.24, 0.18, footprint * 0.22);
+    hvac.castShadow = true;
     rooftopGroup.add(hvac);
+
+    if (isSelfPc) {
+      // Subtle blue rooftop beacon marking "Bu Bilgisayar"
+      const badgePole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.7, 6), metalMat);
+      badgePole.position.set(0, 0.72, 0);
+      const orb = new THREE.Mesh(
+        new THREE.SphereGeometry(0.13, 10, 10),
+        new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.3 }),
+      );
+      orb.position.set(0, 1.08, 0);
+      rooftopGroup.add(badgePole, orb);
+      roofTopY = 1.25;
+    } else {
+      roofTopY = 0.6;
+    }
   }
 
-  // Floating holographic activity ring above roof
-  const haloGeo = new THREE.RingGeometry(footprint * 0.46, footprint * 0.54, 32);
-  haloGeo.rotateX(-Math.PI / 2);
-  const haloMat = new THREE.MeshBasicMaterial({
-    color: style.accentNum,
-    transparent: true,
-    opacity: 0.55,
-    side: THREE.DoubleSide,
-  });
-  const haloRing = new THREE.Mesh(haloGeo, haloMat);
-  haloRing.position.y = crownH + 0.22;
-  rooftopGroup.add(haloRing);
+  // 4. Clean Floating Label Pill above Roof
+  const labelSprite = createLabelSprite(labelTitle, labelSub, style.accentHex, isNight);
+  labelSprite.position.y = roofTopY + 0.72;
+  rooftopGroup.add(labelSprite);
 
-  // 4. Red Siren Alarm Assembly (activates on unknown/suspicious external connections!)
+  // 5. Tasteful Real Security Alert Marker (red roof beacon + subtle radar ring — NO neon explosion)
   const alarmGroup = new THREE.Group();
   alarmGroup.visible = false;
   rooftopGroup.add(alarmGroup);
 
-  const alarmDomeMat = new THREE.MeshStandardMaterial({
-    color: 0xff2a4b,
-    emissive: 0xff1e42,
-    emissiveIntensity: 3.4,
-    roughness: 0.1,
+  const alarmBeaconMat = new THREE.MeshStandardMaterial({
+    color: 0xdc2626,
+    emissive: 0xdc2626,
+    emissiveIntensity: 1.2,
+    roughness: 0.25,
   });
-  const alarmDome = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 14), alarmDomeMat);
-  alarmDome.position.y = crownH + 0.34;
-  alarmGroup.add(alarmDome);
+  const alarmBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 12), alarmBeaconMat);
+  alarmBeacon.position.y = roofTopY + 0.16;
+  alarmGroup.add(alarmBeacon);
 
-  // Dual rotating volumetric siren light cones
-  const alarmBeamGroup = new THREE.Group();
-  alarmBeamGroup.position.y = crownH + 0.34;
-  const beamMat = new THREE.MeshBasicMaterial({
-    color: 0xff2a4b,
+  const alarmRingGeo = new THREE.RingGeometry(0.55, 0.72, 32);
+  alarmRingGeo.rotateX(-Math.PI / 2);
+  const alarmRingMat = new THREE.MeshBasicMaterial({
+    color: 0xdc2626,
     transparent: true,
-    opacity: 0.34,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-  });
-  const coneGeo = new THREE.ConeGeometry(0.85, 3.6, 18, 1, true);
-  coneGeo.translate(0, -1.8, 0);
-
-  const beam1 = new THREE.Mesh(coneGeo, beamMat);
-  beam1.rotation.z = Math.PI / 2 - 0.12;
-  const beam2 = new THREE.Mesh(coneGeo, beamMat);
-  beam2.rotation.z = -Math.PI / 2 + 0.12;
-  alarmBeamGroup.add(beam1, beam2);
-  alarmGroup.add(alarmBeamGroup);
-
-  // Expanding radar shockwave ring
-  const waveGeo = new THREE.RingGeometry(0.55, 0.78, 36);
-  waveGeo.rotateX(-Math.PI / 2);
-  const alarmWaveMat = new THREE.MeshBasicMaterial({
-    color: 0xff2a4b,
-    transparent: true,
-    opacity: 0.85,
+    opacity: 0.75,
     side: THREE.DoubleSide,
     depthWrite: false,
   });
-  const alarmWave = new THREE.Mesh(waveGeo, alarmWaveMat);
-  alarmWave.position.y = crownH + 0.12;
-  alarmGroup.add(alarmWave);
+  const alarmRing = new THREE.Mesh(alarmRingGeo, alarmRingMat);
+  alarmRing.position.y = 0.22;
+  alarmGroup.add(alarmRing);
 
-  const alarmLight = new THREE.PointLight(0xff2040, 0, 12, 1.5);
-  alarmLight.position.y = crownH + 0.65;
-  alarmGroup.add(alarmLight);
-
-  // Initialize height
+  // Apply initial height
   towerPivot.scale.y = initialHeight;
   rooftopGroup.position.y = podiumHeight + initialHeight;
 
-  const anchorWorld = new THREE.Vector3(position.x, podiumHeight + initialHeight + 1.0, position.z);
+  const anchorWorld = new THREE.Vector3(
+    position.x,
+    podiumHeight + initialHeight + roofTopY * 0.65,
+    position.z,
+  );
 
   return {
     id,
@@ -264,20 +312,17 @@ export function createCityBuilding(params: {
     group,
     towerPivot,
     rooftopGroup,
-    trimMat,
-    towerMat,
-    haloRing,
+    labelSprite,
+    labelTitle,
+    labelSub,
     alarmGroup,
-    alarmBeamGroup,
-    alarmWave,
-    alarmWaveMat,
-    alarmDomeMat,
-    alarmLight,
+    alarmBeaconMat,
+    alarmRing,
+    alarmRingMat,
     baseFootprint: footprint,
     currentHeight: initialHeight,
     targetHeight: initialHeight,
     hasAlert: false,
-    activity: 0.3,
     anchorWorld,
     position: position.clone(),
   };

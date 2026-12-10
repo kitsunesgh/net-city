@@ -11,92 +11,92 @@ export interface ThemePalette {
   hemiSky: number;
   hemiGround: number;
   hemiIntensity: number;
-  keyLightColor: number;
-  keyLightIntensity: number;
-  rimLightColor: number;
-  rimLightIntensity: number;
-  islandTop: number;
-  islandSide: number;
-  roadGlow: string;
-  gridLine: string;
-  bloomStrength: number;
-  bloomRadius: number;
-  bloomThreshold: number;
-  isLight: boolean;
+  sunColor: number;
+  sunIntensity: number;
+  sunPos: [number, number, number];
+  fillColor: number;
+  fillIntensity: number;
+  plinthSide: number;
+  plinthSoil: number;
+  grassHex: string;
+  roadHex: string;
+  sidewalkHex: string;
+  waterHex: string;
+  isNight: boolean;
 }
 
 export const CITY_THEMES: Record<CityTheme, ThemePalette> = {
-  'cyber-night': {
-    id: 'cyber-night',
-    label: 'Gece Siber',
-    background: 0x050814,
-    fogColor: 0x050814,
-    fogDensity: 0.0085,
-    ambientColor: 0x1e2c4a,
-    ambientIntensity: 0.9,
-    hemiSky: 0x4cc9f0,
-    hemiGround: 0x0b1021,
-    hemiIntensity: 0.65,
-    keyLightColor: 0xcce8ff,
-    keyLightIntensity: 1.9,
-    rimLightColor: 0x9b5de5,
-    rimLightIntensity: 1.25,
-    islandTop: 0x0a1020,
-    islandSide: 0x0f182e,
-    roadGlow: '#22d3ee',
-    gridLine: 'rgba(56, 189, 248, 0.16)',
-    bloomStrength: 0.52,
-    bloomRadius: 0.45,
-    bloomThreshold: 0.44,
-    isLight: false,
+  daylight: {
+    id: 'daylight',
+    label: 'Gündüz',
+    background: 0xdce7f0,
+    fogColor: 0xdce7f0,
+    fogDensity: 0.0055,
+    ambientColor: 0xf4f7fb,
+    ambientIntensity: 0.72,
+    hemiSky: 0xd9ecff,
+    hemiGround: 0x8fa382,
+    hemiIntensity: 0.85,
+    sunColor: 0xfff6e5,
+    sunIntensity: 2.15,
+    sunPos: [28, 42, 22],
+    fillColor: 0xb7d4f2,
+    fillIntensity: 0.55,
+    plinthSide: 0xd1cdc4,
+    plinthSoil: 0x8f7e6d,
+    grassHex: '#8eb37d',
+    roadHex: '#4b535e',
+    sidewalkHex: '#d8d5ce',
+    waterHex: '#5fa4c7',
+    isNight: false,
   },
-  'synth-dusk': {
-    id: 'synth-dusk',
-    label: 'Gün Batımı',
-    background: 0x130b24,
-    fogColor: 0x190e2e,
-    fogDensity: 0.008,
-    ambientColor: 0x3b1f4c,
-    ambientIntensity: 1.0,
-    hemiSky: 0xff8fab,
-    hemiGround: 0x1c1033,
-    hemiIntensity: 0.75,
-    keyLightColor: 0xffb703,
-    keyLightIntensity: 1.9,
-    rimLightColor: 0xf72585,
-    rimLightIntensity: 1.25,
-    islandTop: 0x160f29,
-    islandSide: 0x22153d,
-    roadGlow: '#fb7185',
-    gridLine: 'rgba(251, 113, 133, 0.18)',
-    bloomStrength: 0.54,
-    bloomRadius: 0.48,
-    bloomThreshold: 0.45,
-    isLight: false,
-  },
-  'arctic-minimal': {
-    id: 'arctic-minimal',
-    label: 'Buzul Minimal',
-    background: 0xdbe7f3,
-    fogColor: 0xdbe7f3,
+  'golden-hour': {
+    id: 'golden-hour',
+    label: 'Akşamüstü',
+    background: 0xe6cfb8,
+    fogColor: 0xe6cfb8,
     fogDensity: 0.006,
-    ambientColor: 0xffffff,
-    ambientIntensity: 1.25,
-    hemiSky: 0xffffff,
-    hemiGround: 0x9db4cc,
-    hemiIntensity: 0.95,
-    keyLightColor: 0xfff8ee,
-    keyLightIntensity: 2.0,
-    rimLightColor: 0x38bdf8,
-    rimLightIntensity: 0.75,
-    islandTop: 0xe9f0f7,
-    islandSide: 0xc2d2e3,
-    roadGlow: '#0284c7',
-    gridLine: 'rgba(15, 23, 42, 0.1)',
-    bloomStrength: 0.24,
-    bloomRadius: 0.35,
-    bloomThreshold: 0.68,
-    isLight: true,
+    ambientColor: 0xf5d6bc,
+    ambientIntensity: 0.62,
+    hemiSky: 0xffd1a4,
+    hemiGround: 0x6f685f,
+    hemiIntensity: 0.72,
+    sunColor: 0xffb870,
+    sunIntensity: 2.35,
+    sunPos: [36, 22, 16],
+    fillColor: 0x8ea6d1,
+    fillIntensity: 0.55,
+    plinthSide: 0xc2b5a6,
+    plinthSoil: 0x7c6857,
+    grassHex: '#829c68',
+    roadHex: '#43464f',
+    sidewalkHex: '#cfc4b6',
+    waterHex: '#5989a8',
+    isNight: false,
+  },
+  evening: {
+    id: 'evening',
+    label: 'Gece',
+    background: 0x161d29,
+    fogColor: 0x161d29,
+    fogDensity: 0.007,
+    ambientColor: 0x3b4a66,
+    ambientIntensity: 0.75,
+    hemiSky: 0x4b6285,
+    hemiGround: 0x1c222b,
+    hemiIntensity: 0.55,
+    sunColor: 0xc7d9f2,
+    sunIntensity: 1.25,
+    sunPos: [24, 34, 18],
+    fillColor: 0x5c7296,
+    fillIntensity: 0.45,
+    plinthSide: 0x2c3442,
+    plinthSoil: 0x222833,
+    grassHex: '#2f4534',
+    roadHex: '#262c36',
+    sidewalkHex: '#4a525e',
+    waterHex: '#26445c',
+    isNight: true,
   },
 };
 
@@ -104,66 +104,102 @@ export interface CategoryStyle {
   label: string;
   accentHex: string;
   accentNum: number;
-  baseHex: string;
-  windowGlow: string;
-  windowDim: string;
+  wallHex: string;
+  wallNightHex: string;
+  roofHex: string;
+  windowDayHex: string;
+  windowNightHex: string;
 }
 
 export const CATEGORY_STYLES: Record<BuildingCategory, CategoryStyle> = {
   browser: {
-    label: 'Tarayıcı & Web',
-    accentHex: '#22d3ee',
-    accentNum: 0x22d3ee,
-    baseHex: '#0f1c30',
-    windowGlow: '#67e8f9',
-    windowDim: '#16304d',
+    label: 'Tarayıcı',
+    accentHex: '#2563eb',
+    accentNum: 0x2563eb,
+    wallHex: '#d5dde6',
+    wallNightHex: '#334155',
+    roofHex: '#526478',
+    windowDayHex: '#5c8ab5',
+    windowNightHex: '#f5d487',
   },
   dev: {
     label: 'Geliştirme',
-    accentHex: '#34d399',
-    accentNum: 0x34d399,
-    baseHex: '#0e2226',
-    windowGlow: '#6ee7b7',
-    windowDim: '#133a35',
+    accentHex: '#0d9488',
+    accentNum: 0x0d9488,
+    wallHex: '#d6deda',
+    wallNightHex: '#2c3d3f',
+    roofHex: '#48605c',
+    windowDayHex: '#528b85',
+    windowNightHex: '#ebd494',
   },
   media: {
-    label: 'Medya & İletişim',
-    accentHex: '#c084fc',
-    accentNum: 0xc084fc,
-    baseHex: '#1b1430',
-    windowGlow: '#e879f9',
-    windowDim: '#312052',
+    label: 'Oyun & Medya',
+    accentHex: '#7c3aed',
+    accentNum: 0x7c3aed,
+    wallHex: '#dcd6e2',
+    wallNightHex: '#3b354a',
+    roofHex: '#635675',
+    windowDayHex: '#766b99',
+    windowNightHex: '#f7d694',
   },
   system: {
-    label: 'Sistem Çekirdeği',
-    accentHex: '#fbbf24',
-    accentNum: 0xfbbf24,
-    baseHex: '#1d1b26',
-    windowGlow: '#fde68a',
-    windowDim: '#362e24',
+    label: 'Sistem',
+    accentHex: '#64748b',
+    accentNum: 0x64748b,
+    wallHex: '#d9d6cf',
+    wallNightHex: '#383d47',
+    roofHex: '#646a73',
+    windowDayHex: '#6a7a8a',
+    windowNightHex: '#e6c88a',
   },
   security: {
-    label: 'Güvenlik & VPN',
-    accentHex: '#60a5fa',
-    accentNum: 0x60a5fa,
-    baseHex: '#101d35',
-    windowGlow: '#93c5fd',
-    windowDim: '#1d3254',
+    label: 'Güvenlik / VPN',
+    accentHex: '#0284c7',
+    accentNum: 0x0284c7,
+    wallHex: '#cbd5e1',
+    wallNightHex: '#2d3b4e',
+    roofHex: '#3b5169',
+    windowDayHex: '#4d7aa3',
+    windowNightHex: '#f2d99b',
   },
-  unknown: {
-    label: 'Diğer / Harici',
-    accentHex: '#fb7185',
-    accentNum: 0xfb7185,
-    baseHex: '#241422',
-    windowGlow: '#fda4af',
-    windowDim: '#421d2d',
+  other: {
+    label: 'Diğer Uygulama',
+    accentHex: '#d97706',
+    accentNum: 0xd97706,
+    wallHex: '#dfd5c8',
+    wallNightHex: '#453b34',
+    roofHex: '#7c6554',
+    windowDayHex: '#6f8191',
+    windowNightHex: '#f4cf82',
+  },
+  router: {
+    label: 'Modem / Ağ Geçidi',
+    accentHex: '#dc2626',
+    accentNum: 0xdc2626,
+    wallHex: '#e6e2da',
+    wallNightHex: '#3f4552',
+    roofHex: '#b94a3e',
+    windowDayHex: '#4a6478',
+    windowNightHex: '#f7db94',
+  },
+  'lan-device': {
+    label: 'Yerel Ağ Cihazı',
+    accentHex: '#16a34a',
+    accentNum: 0x16a34a,
+    wallHex: '#ece5d8',
+    wallNightHex: '#423f3c',
+    roofHex: '#b45c43',
+    windowDayHex: '#5a788f',
+    windowNightHex: '#f7d88b',
   },
   storage: {
-    label: 'Depolama Kulesi',
-    accentHex: '#f59e0b',
-    accentNum: 0xf59e0b,
-    baseHex: '#131926',
-    windowGlow: '#38bdf8',
-    windowDim: '#1f2b3d',
+    label: 'Disk Klasörü',
+    accentHex: '#b45309',
+    accentNum: 0xb45309,
+    wallHex: '#d9cfc2',
+    wallNightHex: '#3d3833',
+    roofHex: '#8c6244',
+    windowDayHex: '#7c7369',
+    windowNightHex: '#e6bf7a',
   },
 };

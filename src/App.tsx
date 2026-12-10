@@ -1,58 +1,54 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity,
   AlertTriangle,
+  AppWindow,
   ArrowDown,
+  ArrowRight,
   ArrowUp,
   Building2,
   Compass,
   FolderSearch,
-  Globe,
   HardDrive,
-  Radio,
+  Laptop,
+  RefreshCw,
   RotateCcw,
-  ShieldAlert,
+  Router,
   ShieldCheck,
-  Sparkles,
-  SunMoon,
+  Smartphone,
+  Tag,
+  Wifi,
   X,
 } from 'lucide-react';
 import type {
   CitySnapshot,
   CityTheme,
   DistrictType,
+  LanDeviceNode,
   NetworkAppNode,
   StorageFolderNode,
 } from '../shared/types.ts';
 import { CityEngine, type HoverInfo } from './city/CityEngine.ts';
 import { CATEGORY_STYLES, CITY_THEMES } from './city/themes.ts';
-import { DemoSimulator } from './simulation/demoData.ts';
-import { formatBytes, formatSpeed, formatTime } from './utils/format.ts';
+import { formatBytes, formatSpeed } from './utils/format.ts';
+
+type DirTab = 'lan' | 'apps' | 'storage';
 
 export default function App() {
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<CityEngine | null>(null);
-  const demoSimRef = useRef<DemoSimulator>(new DemoSimulator());
 
-  const [mode, setMode] = useState<'live' | 'demo'>('live');
   const [wsConnected, setWsConnected] = useState(false);
-  const [theme, setTheme] = useState<CityTheme>('cyber-night');
-  const [autoRotate, setAutoRotate] = useState(false);
-
-  const [liveSnapshot, setLiveSnapshot] = useState<CitySnapshot | null>(null);
-  const [demoSnapshot, setDemoSnapshot] = useState<CitySnapshot>(() =>
-    demoSimRef.current.nextSnapshot(),
-  );
+  const [snapshot, setSnapshot] = useState<CitySnapshot | null>(null);
+  const [theme, setTheme] = useState<CityTheme>('daylight');
+  const [showLabels, setShowLabels] = useState(true);
+  const [dirTab, setDirTab] = useState<DirTab>('lan');
 
   const [selected, setSelected] = useState<{ id: string; district: DistrictType } | null>(null);
   const [hoverInfo, setHoverInfo] = useState<HoverInfo | null>(null);
   const [scanInput, setScanInput] = useState('');
   const [scanMsg, setScanMsg] = useState<string | null>(null);
 
-  const activeSnapshot: CitySnapshot =
-    mode === 'live' && liveSnapshot ? liveSnapshot : demoSnapshot;
-
-  // Initialize Three.js CityEngine
+  // Initialize Three.js realistic miniature city
   useEffect(() => {
     if (!canvasRef.current) return;
     const engine = new CityEngine(canvasRef.current, {
@@ -63,9 +59,7 @@ export default function App() {
           setSelected(null);
         }
       },
-      onHover: (info) => {
-        setHoverInfo(info);
-      },
+      onHover: (info) => setHoverInfo(info),
     });
     engineRef.current = engine;
     return () => {
@@ -74,21 +68,21 @@ export default function App() {
     };
   }, []);
 
-  // Push latest snapshot to 3D engine
   useEffect(() => {
-    engineRef.current?.updateSnapshot(activeSnapshot);
-  }, [activeSnapshot]);
+    if (snapshot) {
+      engineRef.current?.updateSnapshot(snapshot);
+    }
+  }, [snapshot]);
 
-  // Sync theme & auto-rotate
   useEffect(() => {
     engineRef.current?.setTheme(theme);
   }, [theme]);
 
   useEffect(() => {
-    engineRef.current?.setAutoRotate(autoRotate);
-  }, [autoRotate]);
+    engineRef.current?.setShowLabels(showLabels);
+  }, [showLabels]);
 
-  // Connect live telemetry WebSocket
+  // Connect strictly to real live local backend WebSocket
   useEffect(() => {
     let ws: WebSocket | null = null;
     let retryTimer: number | null = null;
@@ -106,26 +100,24 @@ export default function App() {
 
       ws.onmessage = (evt) => {
         try {
-          const snap = JSON.parse(evt.data) as CitySnapshot;
+          const data = JSON.parse(evt.data) as CitySnapshot;
           if (!cancelled) {
-            setLiveSnapshot(snap);
-            setScanInput((prev) => (prev ? prev : snap.scanPath));
+            setSnapshot(data);
+            setScanInput((prev) => (prev ? prev : data.scanPath));
           }
         } catch {
-          // ignore malformed packet
+          // ignore
         }
       };
 
       ws.onclose = () => {
         if (!cancelled) {
           setWsConnected(false);
-          retryTimer = window.setTimeout(connect, 2500);
+          retryTimer = window.setTimeout(connect, 2200);
         }
       };
 
-      ws.onerror = () => {
-        ws?.close();
-      };
+      ws.onerror = () => ws?.close();
     };
 
     connect();
@@ -136,66 +128,54 @@ export default function App() {
     };
   }, []);
 
-  // Demo simulation heartbeat
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      setDemoSnapshot(demoSimRef.current.nextSnapshot());
-    }, 1800);
-    return () => clearInterval(id);
-  }, []);
-
   const selectedData = useMemo(() => {
-    if (!selected) return null;
-    if (selected.district === 'network') {
-      const app = activeSnapshot.apps.find((a) => a.id === selected.id);
-      return app ? { district: 'network' as const, app } : null;
+    if (!selected || !snapshot) return null;
+    if (selected.district === 'apps') {
+      const app = snapshot.apps.find((a) => a.id === selected.id);
+      return app ? { district: 'apps' as const, app } : null;
     }
-    const folder = activeSnapshot.folders.find((f) => f.id === selected.id);
+    if (selected.district === 'lan') {
+      const dev = snapshot.lanDevices.find((d) => d.id === selected.id);
+      return dev ? { district: 'lan' as const, dev } : null;
+    }
+    const folder = snapshot.folders.find((f) => f.id === selected.id);
     return folder ? { district: 'storage' as const, folder } : null;
-  }, [selected, activeSnapshot]);
+  }, [selected, snapshot]);
 
   const hoveredData = useMemo(() => {
-    if (!hoverInfo) return null;
-    if (hoverInfo.district === 'network') {
-      const app = activeSnapshot.apps.find((a) => a.id === hoverInfo.buildingId);
-      return app ? { district: 'network' as const, app } : null;
+    if (!hoverInfo || !snapshot) return null;
+    if (hoverInfo.district === 'apps') {
+      const app = snapshot.apps.find((a) => a.id === hoverInfo.buildingId);
+      return app ? { district: 'apps' as const, app } : null;
     }
-    const folder = activeSnapshot.folders.find((f) => f.id === hoverInfo.buildingId);
+    if (hoverInfo.district === 'lan') {
+      const dev = snapshot.lanDevices.find((d) => d.id === hoverInfo.buildingId);
+      return dev ? { district: 'lan' as const, dev } : null;
+    }
+    const folder = snapshot.folders.find((f) => f.id === hoverInfo.buildingId);
     return folder ? { district: 'storage' as const, folder } : null;
-  }, [hoverInfo, activeSnapshot]);
+  }, [hoverInfo, snapshot]);
 
-  const handleTrustApp = async (app: NetworkAppNode) => {
-    if (activeSnapshot.mode === 'demo') {
-      demoSimRef.current.trustApp(app.id);
-      setDemoSnapshot(demoSimRef.current.nextSnapshot());
-      return;
-    }
+  const focusItem = (id: string, district: DistrictType) => {
+    setSelected({ id, district });
+    engineRef.current?.focusBuilding(id);
+  };
+
+  const handleTrustApp = async (appId: string) => {
     try {
       await fetch('/api/trust', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ appId: app.id }),
+        body: JSON.stringify({ appId }),
       });
     } catch {
       // ignore
     }
   };
 
-  const handleTriggerAlert = async () => {
-    if (activeSnapshot.mode === 'demo') {
-      const targetId = demoSimRef.current.triggerRandomAlert();
-      setDemoSnapshot(demoSimRef.current.nextSnapshot());
-      setSelected({ id: targetId, district: 'network' });
-      engineRef.current?.focusBuilding(targetId);
-      return;
-    }
+  const handleRescanLan = async () => {
     try {
-      const res = await fetch('/api/trigger-alert', { method: 'POST' });
-      const data = (await res.json()) as { targetId?: string };
-      if (data.targetId) {
-        setSelected({ id: data.targetId, district: 'network' });
-        engineRef.current?.focusBuilding(data.targetId);
-      }
+      await fetch('/api/rescan-lan', { method: 'POST' });
     } catch {
       // ignore
     }
@@ -203,7 +183,7 @@ export default function App() {
 
   const handleScanPathSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!scanInput.trim() || activeSnapshot.mode === 'demo') return;
+    if (!scanInput.trim()) return;
     setScanMsg('Taranıyor…');
     try {
       const res = await fetch('/api/scan-path', {
@@ -211,193 +191,298 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ path: scanInput.trim() }),
       });
-      if (res.ok) {
-        setScanMsg('Güncellendi');
-      } else {
-        setScanMsg('Klasör bulunamadı');
-      }
+      setScanMsg(res.ok ? 'Güncellendi' : 'Klasör bulunamadı');
     } catch {
-      setScanMsg('Sunucu erişilemedi');
+      setScanMsg('Sunucu hatası');
     }
-    window.setTimeout(() => setScanMsg(null), 2600);
+    window.setTimeout(() => setScanMsg(null), 2400);
   };
 
-  const cycleTheme = () => {
-    const order: CityTheme[] = ['cyber-night', 'synth-dusk', 'arctic-minimal'];
-    const next = order[(order.indexOf(theme) + 1) % order.length];
-    setTheme(next);
-  };
-
-  const focusEventBuilding = (buildingId?: string) => {
-    if (!buildingId) return;
-    const isNet = activeSnapshot.apps.some((a) => a.id === buildingId);
-    const isDisk = activeSnapshot.folders.some((f) => f.id === buildingId);
-    if (isNet) {
-      setSelected({ id: buildingId, district: 'network' });
-      engineRef.current?.focusBuilding(buildingId);
-    } else if (isDisk) {
-      setSelected({ id: buildingId, district: 'storage' });
-      engineRef.current?.focusBuilding(buildingId);
-    }
-  };
-
-  const isLightTheme = CITY_THEMES[theme].isLight;
-  const driveUsedPct = Math.round(
-    (activeSnapshot.drive.usedBytes / Math.max(1, activeSnapshot.drive.totalBytes)) * 100,
-  );
+  const isNight = CITY_THEMES[theme].isNight;
+  const driveUsedPct = snapshot
+    ? Math.round((snapshot.drive.usedBytes / Math.max(1, snapshot.drive.totalBytes)) * 100)
+    : 0;
 
   return (
-    <div className={`app-root ${isLightTheme ? 'theme-light' : ''}`}>
-      {/* Fullscreen Three.js WebGL City */}
+    <div className={`app-root ${isNight ? 'theme-night' : ''}`}>
       <div ref={canvasRef} className="canvas-host" />
 
-      {/* TOP LEFT: Brand + Controls */}
-      <header className="hud-top-left">
-        <div className="glass-panel brand-card">
-          <div className="brand-icon">
-            <Building2 size={20} />
-          </div>
-          <div>
-            <div className="brand-title">
-              NetCity
-              <span
-                className={`live-dot ${activeSnapshot.mode === 'live' && wsConnected ? 'online' : 'demo'}`}
-              />
-            </div>
-            <div className="brand-sub">
-              {activeSnapshot.mode === 'live' && wsConnected
-                ? `Canlı İzleme · ${activeSnapshot.hostname}`
-                : 'İnteraktif Simülasyon Modu'}
-            </div>
-          </div>
+      {!snapshot && (
+        <div className="card loading-pill">
+          <RefreshCw size={16} />
+          Gerçek ağ cihazları, uygulamalar ve disk verisi okunuyor…
         </div>
+      )}
 
-        <div className="glass-panel controls-bar">
-          <div className="seg-group">
-            <button
-              className={`hud-btn ${mode === 'live' ? 'active' : ''}`}
-              onClick={() => setMode('live')}
-              title="Bilgisayarının gerçek ağ ve disk verisini göster"
-            >
-              <Radio size={13} />
-              Canlı
-            </button>
-            <button
-              className={`hud-btn ${mode === 'demo' ? 'active' : ''}`}
-              onClick={() => setMode('demo')}
-              title="Zengin simülasyon trafiğini izle"
-            >
-              <Sparkles size={13} />
-              Demo
-            </button>
+      {/* LEFT COLUMN: Brand, Controls & Easy-to-Read Directory */}
+      <aside className="hud-left-col">
+        <div className="card brand-card">
+          <div className="brand-left">
+            <div className="brand-mark">
+              <Building2 size={18} />
+            </div>
+            <div>
+              <div className="brand-title">
+                NetCity
+                <span className={`status-dot ${wsConnected ? '' : 'offline'}`} />
+              </div>
+              <div className="brand-sub">
+                {snapshot
+                  ? `${snapshot.hostname} · ${snapshot.localIp}`
+                  : 'Canlı yerel ağ bağlantısı bekleniyor'}
+              </div>
+            </div>
           </div>
-
-          <button className="hud-btn" onClick={cycleTheme} title="Şehir temasını değiştir">
-            <SunMoon size={14} />
-            {CITY_THEMES[theme].label}
-          </button>
-
           <button
-            className={`hud-btn ${autoRotate ? 'active' : ''}`}
-            onClick={() => setAutoRotate((v) => !v)}
-            title="Kamerayı yavaşça şehir etrafında döndür"
-          >
-            <Compass size={14} />
-            Tur
-          </button>
-
-          <button
-            className="hud-btn"
+            className="btn"
             onClick={() => engineRef.current?.resetCamera()}
-            title="Kamerayı başlangıç açısına sıfırla"
+            title="Kamerayı sıfırla"
           >
             <RotateCcw size={14} />
           </button>
-
-          <button
-            className="hud-btn danger"
-            onClick={handleTriggerAlert}
-            title="Bir binada şüpheli dış bağlantı alarmını test et"
-          >
-            <ShieldAlert size={14} />
-            Alarm Testi
-          </button>
         </div>
-      </header>
 
-      {/* RIGHT COLUMN: Telemetry Strip + Inspector + Disk Bar */}
-      <div className="hud-right-column">
-        <div className="metrics-strip">
-          <div className="glass-panel metric-pill">
-            <ArrowDown size={15} color="#22d3ee" />
-            <div>
-              <div className="metric-label">İndirme</div>
-              <div className="metric-value">{formatSpeed(activeSnapshot.rxBytesPerSec)}</div>
-            </div>
+        <div className="card toolbar-card">
+          <div className="seg">
+            {(['daylight', 'golden-hour', 'evening'] as CityTheme[]).map((t) => (
+              <button
+                key={t}
+                className={`btn ${theme === t ? 'active' : ''}`}
+                onClick={() => setTheme(t)}
+              >
+                {CITY_THEMES[t].label}
+              </button>
+            ))}
           </div>
 
-          <div className="glass-panel metric-pill">
-            <ArrowUp size={15} color="#c084fc" />
-            <div>
-              <div className="metric-label">Yükleme</div>
-              <div className="metric-value">{formatSpeed(activeSnapshot.txBytesPerSec)}</div>
-            </div>
+          <div style={{ display: 'flex', gap: 2 }}>
+            <button
+              className={`btn ${showLabels ? 'active' : ''}`}
+              onClick={() => setShowLabels((v) => !v)}
+              title="Bina üzerindeki isim tabelalarını aç/kapat"
+            >
+              <Tag size={13} />
+              İsimler
+            </button>
+            <button
+              className="btn"
+              onClick={handleRescanLan}
+              title="Yerel ağdaki cihazları yeniden tara"
+            >
+              <RefreshCw size={13} />
+            </button>
+          </div>
+        </div>
+
+        {/* Interactive Directory: Makes it effortless to understand what's on the city map */}
+        <div className="card directory-card">
+          <div className="tab-row">
+            <button
+              className={`tab-btn ${dirTab === 'lan' ? 'active' : ''}`}
+              onClick={() => setDirTab('lan')}
+            >
+              <Wifi size={12} />
+              Cihazlar ({snapshot?.lanDevices.length ?? 0})
+            </button>
+            <button
+              className={`tab-btn ${dirTab === 'apps' ? 'active' : ''}`}
+              onClick={() => setDirTab('apps')}
+            >
+              <AppWindow size={12} />
+              Uygulama ({snapshot?.apps.length ?? 0})
+            </button>
+            <button
+              className={`tab-btn ${dirTab === 'storage' ? 'active' : ''}`}
+              onClick={() => setDirTab('storage')}
+            >
+              <HardDrive size={12} />
+              Disk ({snapshot?.folders.length ?? 0})
+            </button>
           </div>
 
-          <div className="glass-panel metric-pill">
-            <Globe size={15} color="#34d399" />
-            <div>
-              <div className="metric-label">Bağlantı</div>
-              <div className="metric-value">
-                {activeSnapshot.totalConnections}{' '}
-                <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 500 }}>
-                  ({activeSnapshot.externalConnections} dış)
-                </span>
+          {dirTab === 'lan' && (
+            <>
+              <div className="dir-hint">
+                Modemine (<strong>{snapshot?.gatewayIp || '—'}</strong>) bağlı gerçek yerel ağ
+                cihazları. Birine tıkla, şehrin üzerinde gör.
               </div>
-            </div>
-          </div>
-
-          <div className="glass-panel metric-pill">
-            <HardDrive size={15} color="#f59e0b" />
-            <div>
-              <div className="metric-label">Disk ({activeSnapshot.drive.rootPath})</div>
-              <div className="metric-value">
-                %{driveUsedPct}{' '}
-                <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 500 }}>
-                  {formatBytes(activeSnapshot.drive.freeBytes)} boş
-                </span>
+              <div className="dir-list">
+                {snapshot?.lanDevices.map((dev) => (
+                  <button
+                    key={dev.id}
+                    className={`dir-item ${selected?.id === dev.id ? 'selected' : ''}`}
+                    onClick={() => focusItem(dev.id, 'lan')}
+                  >
+                    <span
+                      className="swatch"
+                      style={{
+                        background: dev.isGateway
+                          ? '#dc2626'
+                          : dev.isSelf
+                            ? '#2563eb'
+                            : '#16a34a',
+                      }}
+                    />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div className="dir-title">
+                        <span>{dev.displayName}</span>
+                        <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                          {dev.ip}
+                        </span>
+                      </div>
+                      <div className="dir-sub">
+                        {dev.isGateway
+                          ? 'Tüm yerel cihazlar ve internet trafiği buradan geçer'
+                          : dev.isSelf
+                            ? `Bu bilgisayar · Modem (${snapshot.gatewayIp}) üzerinden bağlı`
+                            : `${dev.vendor} → Modem (${snapshot.gatewayIp})`}
+                      </div>
+                    </div>
+                  </button>
+                ))}
               </div>
-            </div>
-          </div>
+            </>
+          )}
 
-          {activeSnapshot.activeAlerts > 0 && (
-            <div className="glass-panel metric-pill alert-pill">
-              <AlertTriangle size={15} color="#ff2a4b" />
-              <div>
-                <div className="metric-label" style={{ color: '#fda4af' }}>
-                  Aktif Alarm
-                </div>
-                <div className="metric-value" style={{ color: '#ff5c77' }}>
-                  {activeSnapshot.activeAlerts} Bina
-                </div>
+          {dirTab === 'apps' && (
+            <>
+              <div className="dir-hint">
+                Bu bilgisayarda internete bağlanan programlar ve bağlandıkları gerçek servisler:
               </div>
-            </div>
+              <div className="dir-list">
+                {snapshot?.apps.map((app) => (
+                  <button
+                    key={app.id}
+                    className={`dir-item ${selected?.id === app.id ? 'selected' : ''}`}
+                    onClick={() => focusItem(app.id, 'apps')}
+                  >
+                    <span
+                      className="swatch"
+                      style={{
+                        background: app.hasAlert
+                          ? '#dc2626'
+                          : CATEGORY_STYLES[app.category].accentHex,
+                      }}
+                    />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div className="dir-title">
+                        <span>{app.displayName}</span>
+                        <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                          {app.connectionCount} bağl.
+                        </span>
+                      </div>
+                      <div className="dir-sub">
+                        → {app.connectedServices.slice(0, 3).join(', ') || 'Yerel bağlantı'}
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+
+          {dirTab === 'storage' && (
+            <>
+              <div className="dir-hint">
+                Köprünün sağ tarafındaki depo binaları. Boyları klasör boyutuna göre değişir:
+              </div>
+              <div className="dir-list">
+                {snapshot?.folders.map((folder) => (
+                  <button
+                    key={folder.id}
+                    className={`dir-item ${selected?.id === folder.id ? 'selected' : ''}`}
+                    onClick={() => focusItem(folder.id, 'storage')}
+                  >
+                    <span className="swatch" style={{ background: '#b45309' }} />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div className="dir-title">
+                        <span>{folder.name}</span>
+                        <span className="mono" style={{ fontSize: 11, fontWeight: 600 }}>
+                          {formatBytes(folder.sizeBytes)}
+                        </span>
+                      </div>
+                      <div className="dir-sub">
+                        {folder.fileCount.toLocaleString('tr-TR')} dosya · %{folder.sharePercent}
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </>
           )}
         </div>
+      </aside>
 
-        {selectedData && (
-          <aside className="glass-panel inspector-panel">
-            {selectedData.district === 'network' ? (
-              <NetworkInspector
+      {/* RIGHT COLUMN: Live Stats + Explanatory Building Inspector + Disk Path */}
+      <div className="hud-right-col">
+        {snapshot && (
+          <div className="metrics-row">
+            <div className="card metric-chip">
+              <ArrowDown size={14} color="#2563eb" />
+              <div>
+                <div className="metric-label">İndirme</div>
+                <div className="metric-val">{formatSpeed(snapshot.rxBytesPerSec)}</div>
+              </div>
+            </div>
+
+            <div className="card metric-chip">
+              <ArrowUp size={14} color="#0d9488" />
+              <div>
+                <div className="metric-label">Yükleme</div>
+                <div className="metric-val">{formatSpeed(snapshot.txBytesPerSec)}</div>
+              </div>
+            </div>
+
+            <div className="card metric-chip">
+              <Wifi size={14} color="#16a34a" />
+              <div>
+                <div className="metric-label">Ağdaki Cihaz</div>
+                <div className="metric-val">{snapshot.lanDevices.length}</div>
+              </div>
+            </div>
+
+            <div className="card metric-chip">
+              <HardDrive size={14} color="#b45309" />
+              <div>
+                <div className="metric-label">Disk ({snapshot.drive.rootPath})</div>
+                <div className="metric-val">
+                  %{driveUsedPct} · {formatBytes(snapshot.drive.freeBytes)} boş
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {selectedData && snapshot && (
+          <aside className="card inspector-card">
+            {selectedData.district === 'apps' && (
+              <AppInspector
                 app={selectedData.app}
+                gatewayIp={snapshot.gatewayIp}
                 onClose={() => {
                   setSelected(null);
                   engineRef.current?.setSelected(null);
                 }}
                 onFocus={() => engineRef.current?.focusBuilding(selectedData.app.id)}
-                onTrust={() => handleTrustApp(selectedData.app)}
+                onTrust={() => handleTrustApp(selectedData.app.id)}
               />
-            ) : (
+            )}
+
+            {selectedData.district === 'lan' && (
+              <LanDeviceInspector
+                device={selectedData.dev}
+                allDevices={snapshot.lanDevices}
+                gatewayIp={snapshot.gatewayIp}
+                onClose={() => {
+                  setSelected(null);
+                  engineRef.current?.setSelected(null);
+                }}
+                onFocus={() => engineRef.current?.focusBuilding(selectedData.dev.id)}
+                onSelectDevice={(id) => focusItem(id, 'lan')}
+              />
+            )}
+
+            {selectedData.district === 'storage' && (
               <StorageInspector
                 folder={selectedData.folder}
                 onClose={() => {
@@ -410,115 +495,55 @@ export default function App() {
           </aside>
         )}
 
-        <form className="glass-panel disk-bar" onSubmit={handleScanPathSubmit}>
-          <FolderSearch size={15} color="#f59e0b" />
-          <input
-            className="path-input"
-            value={activeSnapshot.mode === 'demo' ? activeSnapshot.scanPath : scanInput}
-            onChange={(e) => setScanInput(e.target.value)}
-            disabled={activeSnapshot.mode === 'demo'}
-            placeholder="Taranacak klasör yolu..."
-            title="Depolama gökdelenlerinin taranacağı klasör yolu"
-          />
-          <button
-            type="submit"
-            className="hud-btn active"
-            disabled={activeSnapshot.mode === 'demo'}
-          >
-            {activeSnapshot.isDiskScanning ? 'Taranıyor…' : 'Tara'}
-          </button>
-          {scanMsg && (
-            <span style={{ fontSize: 11, color: 'var(--accent-cyan)' }}>{scanMsg}</span>
-          )}
-        </form>
+        {snapshot && (
+          <form className="card disk-bar" onSubmit={handleScanPathSubmit}>
+            <FolderSearch size={14} color="#b45309" />
+            <input
+              className="path-input"
+              value={scanInput}
+              onChange={(e) => setScanInput(e.target.value)}
+              placeholder="Taranacak klasör yolu..."
+            />
+            <button type="submit" className="btn active">
+              {snapshot.isDiskScanning ? 'Taranıyor…' : 'Tara'}
+            </button>
+            {scanMsg && <span style={{ fontSize: 11, color: 'var(--accent)' }}>{scanMsg}</span>}
+          </form>
+        )}
       </div>
 
-      {/* BOTTOM LEFT: Live Event Stream & Category Legend */}
-      <aside className="hud-bottom-left">
-        <div className="glass-panel feed-panel">
-          <div className="panel-header">
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <Activity size={13} color="var(--accent-cyan)" />
-              Canlı Şehir Akışı
-            </span>
-            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5 }}>
-              {activeSnapshot.apps.length} uygulama · {activeSnapshot.folders.length} klasör
-            </span>
-          </div>
-
-          <div className="event-list">
-            {activeSnapshot.events.slice(0, 8).map((ev) => (
-              <button
-                key={ev.id}
-                className={`event-item ${ev.severity === 'alert' ? 'alert' : ''}`}
-                onClick={() => focusEventBuilding(ev.buildingId)}
-              >
-                {ev.severity === 'alert' ? (
-                  <AlertTriangle size={14} color="#ff2a4b" style={{ flexShrink: 0, marginTop: 2 }} />
-                ) : (
-                  <Radio size={13} color="#22d3ee" style={{ flexShrink: 0, marginTop: 2 }} />
-                )}
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div className="event-title">{ev.title}</div>
-                  <div className="event-detail">{ev.detail}</div>
-                </div>
-                <span className="event-time">{formatTime(ev.timestamp)}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="glass-panel legend-bar">
-          {(['browser', 'dev', 'media', 'system', 'security', 'storage'] as const).map((cat) => (
-            <span key={cat} className="legend-chip">
-              <span
-                className="legend-swatch"
-                style={{ background: CATEGORY_STYLES[cat].accentHex }}
-              />
-              {CATEGORY_STYLES[cat].label}
-            </span>
-          ))}
-        </div>
-      </aside>
-
-
-
-      {/* FLOATING HOVER TOOLTIP */}
+      {/* CLEAN HOVER TOOLTIP */}
       {hoverInfo && hoveredData && (
         <div
-          className="hover-tooltip"
+          className="hover-tip"
           style={{
-            left: Math.min(window.innerWidth - 230, hoverInfo.screenX),
-            top: Math.max(60, Math.min(window.innerHeight - 60, hoverInfo.screenY)),
+            left: Math.min(window.innerWidth - 270, hoverInfo.screenX),
+            top: Math.max(56, Math.min(window.innerHeight - 60, hoverInfo.screenY)),
           }}
         >
-          {hoveredData.district === 'network' ? (
+          {hoveredData.district === 'apps' && (
             <>
-              <div className="tooltip-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span
-                  className="legend-swatch"
-                  style={{ background: CATEGORY_STYLES[hoveredData.app.category].accentHex }}
-                />
-                {hoveredData.app.displayName}
+              <div className="hover-tip-title">{hoveredData.app.displayName}</div>
+              <div className="hover-tip-sub">
+                {hoveredData.app.connectionCount} aktif bağlantı →{' '}
+                {hoveredData.app.connectedServices.slice(0, 2).join(', ') || 'Yerel'}
               </div>
-              <div className="tooltip-meta">
-                {hoveredData.app.connectionCount} soket · {hoveredData.app.externalCount} dış ·{' '}
-                {hoveredData.app.estimatedTrafficKbps.toFixed(0)} KB/s
-              </div>
-              {hoveredData.app.hasAlert && (
-                <div style={{ color: '#ff5c77', fontSize: 11, fontWeight: 600, marginTop: 4 }}>
-                  ⚠ Yeni harici bağlantı alarmı!
-                </div>
-              )}
             </>
-          ) : (
+          )}
+          {hoveredData.district === 'lan' && (
             <>
-              <div className="tooltip-title" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span className="legend-swatch" style={{ background: '#f59e0b' }} />
-                {hoveredData.folder.name}
+              <div className="hover-tip-title">{hoveredData.dev.displayName}</div>
+              <div className="hover-tip-sub">
+                IP: {hoveredData.dev.ip} · {hoveredData.dev.vendor}
               </div>
-              <div className="tooltip-meta">
-                {formatBytes(hoveredData.folder.sizeBytes)} · %{hoveredData.folder.sharePercent} pay
+            </>
+          )}
+          {hoveredData.district === 'storage' && (
+            <>
+              <div className="hover-tip-title">{hoveredData.folder.name}</div>
+              <div className="hover-tip-sub">
+                {formatBytes(hoveredData.folder.sizeBytes)} ·{' '}
+                {hoveredData.folder.fileCount.toLocaleString('tr-TR')} dosya
               </div>
             </>
           )}
@@ -528,109 +553,216 @@ export default function App() {
   );
 }
 
-function NetworkInspector({
+function AppInspector({
   app,
+  gatewayIp,
   onClose,
   onFocus,
   onTrust,
 }: {
   app: NetworkAppNode;
+  gatewayIp: string;
   onClose: () => void;
   onFocus: () => void;
   onTrust: () => void;
 }) {
-  const catStyle = CATEGORY_STYLES[app.category];
-
   return (
     <>
-      <div className="inspector-top">
+      <div className="insp-head">
         <div>
-          <div className="inspector-name">{app.displayName}</div>
-          <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-muted)' }}>
+          <div className="insp-title">{app.displayName}</div>
+          <div className="insp-meta mono">
             {app.name} · PID {app.pids.slice(0, 3).join(', ')}
           </div>
-          <span
-            className="inspector-badge"
-            style={{
-              background: `${catStyle.accentHex}22`,
-              color: catStyle.accentHex,
-              border: `1px solid ${catStyle.accentHex}55`,
-            }}
-          >
-            {catStyle.label}
-          </span>
         </div>
-        <div style={{ display: 'flex', gap: 4 }}>
-          <button className="hud-btn" onClick={onFocus} title="Binaya odaklan">
+        <div style={{ display: 'flex', gap: 2 }}>
+          <button className="btn" onClick={onFocus} title="Binaya odaklan">
             <Compass size={14} />
           </button>
-          <button className="hud-btn" onClick={onClose} title="Kapat">
-            <X size={15} />
+          <button className="btn" onClick={onClose} title="Kapat">
+            <X size={14} />
           </button>
         </div>
       </div>
 
+      {/* Crystal-clear Turkish Connection Chain */}
+      <div className="chain-box">
+        <div className="chain-title">Nereye Bağlı?</div>
+        <div className="chain-flow">
+          <span className="chain-node">{app.displayName}</span>
+          <ArrowRight size={13} color="var(--text-muted)" />
+          <span className="chain-node">Modem ({gatewayIp || 'Ağ Geçidi'})</span>
+          <ArrowRight size={13} color="var(--text-muted)" />
+          <span className="chain-node" style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}>
+            {app.connectedServices.slice(0, 2).join(', ') || 'Yerel Ağ'}
+          </span>
+        </div>
+        <div className="chain-desc">
+          Bu uygulama şu an <strong>{app.connectionCount}</strong> aktif soket üzerinden{' '}
+          <strong>{app.externalCount}</strong> dış sunucuya bağlı.
+        </div>
+      </div>
+
       {app.hasAlert && (
-        <div className="alert-banner">
-          <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-            <AlertTriangle size={14} color="#ff2a4b" />
-            Dış Bağlantı Alarmı Aktif
+        <div className="alert-box">
+          <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 5 }}>
+            <AlertTriangle size={14} />
+            Yeni / Olağandışı Bağlantı Uyarısı
           </div>
-          <div>{app.alertReason}</div>
-          <button className="primary-action-btn" onClick={onTrust}>
-            <ShieldCheck size={15} />
-            Güvenilir Olarak İşaretle (Alarmı Sustur)
+          <div style={{ marginTop: 3 }}>{app.alertReason}</div>
+          <button className="trust-btn" onClick={onTrust}>
+            <ShieldCheck size={14} />
+            Güvenilir İşaretle
           </button>
         </div>
       )}
 
       <div className="stat-grid">
-        <div className="stat-box">
-          <div className="metric-label">Aktif Soket</div>
-          <div className="metric-value">{app.connectionCount}</div>
+        <div className="stat-cell">
+          <div className="metric-label">Aktif Bağlantı</div>
+          <div className="metric-val">{app.connectionCount}</div>
         </div>
-        <div className="stat-box">
-          <div className="metric-label">Dış Sunucu</div>
-          <div className="metric-value">{app.externalCount}</div>
-        </div>
-        <div className="stat-box">
-          <div className="metric-label">Tahmini Akış</div>
-          <div className="metric-value">{app.estimatedTrafficKbps.toFixed(1)} KB/s</div>
-        </div>
-        <div className="stat-box">
-          <div className="metric-label">Güven Durumu</div>
-          <div
-            className="metric-value"
-            style={{ color: app.hasAlert ? '#ff5c77' : '#34d399', fontSize: 13 }}
-          >
-            {app.hasAlert ? 'Alarmda' : app.trusted ? 'Güvenilir' : 'Normal'}
-          </div>
+        <div className="stat-cell">
+          <div className="metric-label">Tahmini Hız</div>
+          <div className="metric-val">{app.estimatedTrafficKbps.toFixed(1)} KB/s</div>
         </div>
       </div>
 
-      <div style={{ marginTop: 14 }}>
-        <div className="panel-header" style={{ marginBottom: 6 }}>
-          <span>Uzak Uç Noktalar ({app.endpoints.length})</span>
-        </div>
-        <div className="endpoint-list">
-          {app.endpoints.length === 0 ? (
-            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-              Aktif uzak uç nokta bulunamadı.
-            </div>
-          ) : (
-            app.endpoints.map((ep, idx) => (
-              <div key={`${ep.ip}-${ep.port}-${idx}`} className={`endpoint-row ${ep.isNew ? 'new-ext' : ''}`}>
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+      <div style={{ marginTop: 12 }}>
+        <div className="chain-title">Bağlı Sunucular ({app.endpoints.length})</div>
+        <div className="ep-list">
+          {app.endpoints.map((ep, idx) => (
+            <div key={`${ep.ip}-${ep.port}-${idx}`} className="ep-row">
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 600 }}>{ep.serviceName}</div>
+                <div className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
                   {ep.ip}:{ep.port}
-                </span>
-                <span style={{ color: ep.isExternal ? '#22d3ee' : 'var(--text-muted)', flexShrink: 0 }}>
-                  {ep.protocol} · {ep.isExternal ? 'DIŞ' : 'YEREL'}
-                </span>
+                </div>
               </div>
-            ))
-          )}
+              <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)', flexShrink: 0 }}>
+                {ep.protocol} · {ep.isExternal ? 'Dış' : 'Yerel'}
+              </span>
+            </div>
+          ))}
         </div>
       </div>
+    </>
+  );
+}
+
+function LanDeviceInspector({
+  device,
+  allDevices,
+  gatewayIp,
+  onClose,
+  onFocus,
+  onSelectDevice,
+}: {
+  device: LanDeviceNode;
+  allDevices: LanDeviceNode[];
+  gatewayIp: string;
+  onClose: () => void;
+  onFocus: () => void;
+  onSelectDevice: (id: string) => void;
+}) {
+  const Icon = device.isGateway
+    ? Router
+    : device.isSelf
+      ? Laptop
+      : device.deviceKind === 'phone'
+        ? Smartphone
+        : Wifi;
+
+  const attachedDevices = allDevices.filter((d) => !d.isGateway);
+
+  return (
+    <>
+      <div className="insp-head">
+        <div>
+          <div className="insp-title" style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+            <Icon size={16} color={device.isGateway ? '#dc2626' : '#16a34a'} />
+            {device.displayName}
+          </div>
+          <div className="insp-meta mono">{device.ip}</div>
+        </div>
+        <div style={{ display: 'flex', gap: 2 }}>
+          <button className="btn" onClick={onFocus} title="Odaklan">
+            <Compass size={14} />
+          </button>
+          <button className="btn" onClick={onClose} title="Kapat">
+            <X size={14} />
+          </button>
+        </div>
+      </div>
+
+      <div className="chain-box">
+        <div className="chain-title">Ağ Bağlantısı</div>
+        {device.isGateway ? (
+          <div className="chain-desc" style={{ marginTop: 0 }}>
+            Bu kule ev/ofis ağındaki <strong>Modem / Yönlendirici</strong>. Yerel ağdaki{' '}
+            <strong>{attachedDevices.length} cihaz</strong> ve bu bilgisayardaki tüm uygulamalar
+            internete bu merkez üzerinden çıkar.
+          </div>
+        ) : (
+          <>
+            <div className="chain-flow">
+              <span className="chain-node">{device.displayName}</span>
+              <ArrowRight size={13} color="var(--text-muted)" />
+              <span className="chain-node">Modem ({gatewayIp})</span>
+              <ArrowRight size={13} color="var(--text-muted)" />
+              <span className="chain-node">İnternet</span>
+            </div>
+            <div className="chain-desc">
+              {device.isSelf
+                ? 'Şu an NetCity’nin çalıştığı bilgisayar. Üst mahalledeki tüm uygulama binaları bu bilgisayara aittir.'
+                : 'Aynı Wi-Fi / yerel ağ üzerinde keşfedilen cihaz (ARP tablosundan canlı okundu).'}
+            </div>
+          </>
+        )}
+      </div>
+
+      <div className="stat-grid">
+        <div className="stat-cell">
+          <div className="metric-label">IP Adresi</div>
+          <div className="metric-val">{device.ip}</div>
+        </div>
+        <div className="stat-cell">
+          <div className="metric-label">Üretici / Tip</div>
+          <div className="metric-val" style={{ fontSize: 12 }}>
+            {device.vendor}
+          </div>
+        </div>
+        <div className="stat-cell" style={{ gridColumn: 'span 2' }}>
+          <div className="metric-label">MAC Adresi</div>
+          <div className="metric-val">{device.mac}</div>
+        </div>
+      </div>
+
+      {device.isGateway && attachedDevices.length > 0 && (
+        <div style={{ marginTop: 12 }}>
+          <div className="chain-title">Bu Modeme Bağlı Cihazlar ({attachedDevices.length})</div>
+          <div className="ep-list">
+            {attachedDevices.map((d) => (
+              <button
+                key={d.id}
+                className="dir-item"
+                onClick={() => onSelectDevice(d.id)}
+              >
+                <span className="swatch" style={{ background: d.isSelf ? '#2563eb' : '#16a34a' }} />
+                <div style={{ flex: 1 }}>
+                  <div className="dir-title">
+                    <span>{d.displayName}</span>
+                    <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                      {d.ip}
+                    </span>
+                  </div>
+                  <div className="dir-sub">{d.vendor}</div>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </>
   );
 }
@@ -646,61 +778,35 @@ function StorageInspector({
 }) {
   return (
     <>
-      <div className="inspector-top">
+      <div className="insp-head">
         <div>
-          <div className="inspector-name">{folder.name}</div>
-          <div
-            style={{
-              fontFamily: 'var(--font-mono)',
-              fontSize: 11,
-              color: 'var(--text-muted)',
-              wordBreak: 'break-all',
-              marginTop: 2,
-            }}
-          >
+          <div className="insp-title">{folder.name}</div>
+          <div className="insp-meta mono" style={{ wordBreak: 'break-all' }}>
             {folder.fullPath}
           </div>
-          <span
-            className="inspector-badge"
-            style={{
-              background: 'rgba(245, 158, 11, 0.16)',
-              color: '#fbbf24',
-              border: '1px solid rgba(245, 158, 11, 0.4)',
-            }}
-          >
-            Depolama Gökdeleni
-          </span>
         </div>
-        <div style={{ display: 'flex', gap: 4 }}>
-          <button className="hud-btn" onClick={onFocus} title="Gökdelene odaklan">
+        <div style={{ display: 'flex', gap: 2 }}>
+          <button className="btn" onClick={onFocus} title="Odaklan">
             <Compass size={14} />
           </button>
-          <button className="hud-btn" onClick={onClose} title="Kapat">
-            <X size={15} />
+          <button className="btn" onClick={onClose} title="Kapat">
+            <X size={14} />
           </button>
         </div>
       </div>
 
       <div className="stat-grid">
-        <div className="stat-box">
-          <div className="metric-label">Toplam Boyut</div>
-          <div className="metric-value" style={{ color: '#fbbf24' }}>
-            {formatBytes(folder.sizeBytes)}
-          </div>
+        <div className="stat-cell">
+          <div className="metric-label">Klasör Boyutu</div>
+          <div className="metric-val">{formatBytes(folder.sizeBytes)}</div>
         </div>
-        <div className="stat-box">
-          <div className="metric-label">Bölge Payı</div>
-          <div className="metric-value">%{folder.sharePercent}</div>
+        <div className="stat-cell">
+          <div className="metric-label">Pay</div>
+          <div className="metric-val">%{folder.sharePercent}</div>
         </div>
-        <div className="stat-box">
-          <div className="metric-label">Taranan Dosya</div>
-          <div className="metric-value">{folder.fileCount.toLocaleString('tr-TR')}</div>
-        </div>
-        <div className="stat-box">
-          <div className="metric-label">Durum</div>
-          <div className="metric-value" style={{ fontSize: 13, color: '#34d399' }}>
-            {folder.isScanning ? 'Taranıyor…' : 'Hazır'}
-          </div>
+        <div className="stat-cell" style={{ gridColumn: 'span 2' }}>
+          <div className="metric-label">Taranan Dosya Sayısı</div>
+          <div className="metric-val">{folder.fileCount.toLocaleString('tr-TR')}</div>
         </div>
       </div>
     </>

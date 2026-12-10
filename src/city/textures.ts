@@ -2,13 +2,12 @@ import * as THREE from 'three';
 import type { BuildingCategory } from '../../shared/types.ts';
 import { CATEGORY_STYLES, type ThemePalette } from './themes.ts';
 
-export interface BuildingTextureSet {
+export interface FacadeTextures {
   map: THREE.CanvasTexture;
   emissiveMap: THREE.CanvasTexture;
 }
 
-const facadeCache = new Map<string, BuildingTextureSet>();
-let glowSpriteTexture: THREE.CanvasTexture | null = null;
+const facadeCache = new Map<string, FacadeTextures>();
 
 function seededRandom(seed: number): () => number {
   let s = seed % 2147483647;
@@ -22,9 +21,9 @@ function seededRandom(seed: number): () => number {
 export function getFacadeTextures(
   category: BuildingCategory,
   variant: number,
-  isLightTheme: boolean,
-): BuildingTextureSet {
-  const key = `${category}-${variant}-${isLightTheme ? 'L' : 'D'}`;
+  isNight: boolean,
+): FacadeTextures {
+  const key = `${category}-${variant}-${isNight ? 'N' : 'D'}`;
   const cached = facadeCache.get(key);
   if (cached) return cached;
 
@@ -32,131 +31,152 @@ export function getFacadeTextures(
   const width = 256;
   const height = 512;
 
-  const diffCanvas = document.createElement('canvas');
-  diffCanvas.width = width;
-  diffCanvas.height = height;
-  const ctx = diffCanvas.getContext('2d')!;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d')!;
 
   const emCanvas = document.createElement('canvas');
   emCanvas.width = width;
   emCanvas.height = height;
   const ectx = emCanvas.getContext('2d')!;
 
-  // Base architectural shell
-  const grad = ctx.createLinearGradient(0, 0, 0, height);
-  if (isLightTheme) {
-    grad.addColorStop(0, '#eef4fa');
-    grad.addColorStop(1, '#cad7e6');
-  } else {
-    grad.addColorStop(0, style.baseHex);
-    grad.addColorStop(1, '#070c17');
-  }
-  ctx.fillStyle = grad;
+  const rand = seededRandom((variant + 3) * 7919 + category.length * 97);
+
+  // Realistic concrete / stone / brick facade wall
+  const baseWall = isNight ? style.wallNightHex : style.wallHex;
+  ctx.fillStyle = baseWall;
+  ctx.fillRect(0, 0, width, height);
+
+  // Subtle architectural vertical plaster/panel shading
+  const shade = ctx.createLinearGradient(0, 0, 0, height);
+  shade.addColorStop(0, 'rgba(255,255,255,0.08)');
+  shade.addColorStop(1, 'rgba(0,0,0,0.14)');
+  ctx.fillStyle = shade;
   ctx.fillRect(0, 0, width, height);
 
   ectx.fillStyle = '#000000';
   ectx.fillRect(0, 0, width, height);
 
-  const rand = seededRandom((variant + 1) * 9973 + category.length * 131);
-
   if (category === 'storage') {
-    // Monolithic server-vault horizontal rack bands + vertical data bus
-    const rows = 28;
-    const rowH = height / rows;
-    for (let r = 0; r < rows; r++) {
-      const y = r * rowH;
-      ctx.fillStyle = isLightTheme ? 'rgba(15,23,42,0.08)' : 'rgba(255,255,255,0.04)';
-      ctx.fillRect(10, y + 2, width - 20, rowH - 5);
+    // Clean warehouse / archive tower: corrugated architectural ribs + small clerestory windows
+    const floors = 14;
+    const fh = height / floors;
+    for (let f = 0; f < floors; f++) {
+      const y = f * fh;
+      ctx.fillStyle = isNight ? 'rgba(0,0,0,0.22)' : 'rgba(60,45,30,0.10)';
+      ctx.fillRect(0, y, width, 4);
 
-      // Rack indicator LEDs
-      const lit = rand() > 0.25;
-      if (lit) {
-        const barW = 24 + rand() * (width - 96);
-        const col = rand() > 0.35 ? style.accentHex : style.windowGlow;
-        ctx.fillStyle = col;
-        ctx.fillRect(22, y + rowH * 0.36, barW, 4);
-
-        ectx.fillStyle = col;
-        ectx.fillRect(22, y + rowH * 0.36, barW, 4);
-      }
-
-      // Status dot on right
-      if (rand() > 0.4) {
-        ctx.fillStyle = '#38bdf8';
-        ctx.fillRect(width - 26, y + rowH * 0.34, 6, 5);
-        ectx.fillStyle = '#38bdf8';
-        ectx.fillRect(width - 26, y + rowH * 0.34, 6, 5);
+      // Subtle architectural ribbon window
+      ctx.fillStyle = isNight ? '#3c342b' : '#78848f';
+      ctx.fillRect(20, y + fh * 0.34, width - 40, fh * 0.24);
+      if (isNight && rand() > 0.55) {
+        ectx.fillStyle = '#d4a65a';
+        ectx.fillRect(24, y + fh * 0.38, width - 48, fh * 0.16);
       }
     }
+    // Vertical stone pilasters on edges
+    ctx.fillStyle = isNight ? '#4f4842' : '#c4b7a6';
+    ctx.fillRect(0, 0, 14, height);
+    ctx.fillRect(width - 14, 0, 14, height);
+  } else if (category === 'lan-device') {
+    // Residential apartment / house facade with warm windows & shutters
+    const cols = 4;
+    const rows = 8;
+    const padX = 22;
+    const padY = 26;
+    const cw = (width - padX * 2) / cols;
+    const ch = (height - padY * 2) / rows;
 
-    // Crisp vertical corner conduit strips
-    ctx.fillStyle = style.accentHex;
-    ctx.fillRect(4, 0, 5, height);
-    ctx.fillRect(width - 9, 0, 5, height);
-    ectx.fillStyle = style.accentHex;
-    ectx.fillRect(4, 0, 5, height);
-    ectx.fillRect(width - 9, 0, 5, height);
-  } else {
-    // Sleek cyber-architectural skyscraper window facade
-    const cols = 6 + (variant % 3);
-    const rows = 22;
-    const padX = 14;
-    const padY = 14;
-    const cellW = (width - padX * 2) / cols;
-    const cellH = (height - padY * 2) / rows;
-
-    // Subtle vertical mullions
-    ctx.fillStyle = isLightTheme ? 'rgba(15,23,42,0.09)' : 'rgba(255,255,255,0.045)';
-    for (let c = 0; c <= cols; c++) {
-      ctx.fillRect(padX + c * cellW - 1, 0, 2, height);
+    // Subtle horizontal brick/plaster lines
+    ctx.strokeStyle = isNight ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.06)';
+    ctx.lineWidth = 1;
+    for (let y = 16; y < height; y += 16) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(width, y);
+      ctx.stroke();
     }
 
     for (let r = 0; r < rows; r++) {
-      const floorActive = rand() > 0.14;
       for (let c = 0; c < cols; c++) {
-        const x = padX + c * cellW + 4;
-        const y = padY + r * cellH + 4;
-        const w = cellW - 8;
-        const h = cellH - 8;
+        const x = padX + c * cw + 7;
+        const y = padY + r * ch + 9;
+        const w = cw - 14;
+        const h = ch - 18;
+        const lit = isNight && rand() > 0.48;
 
-        const p = rand();
-        if (floorActive && p > 0.44) {
-          const bright = p > 0.78;
-          const color = bright ? '#ffffff' : style.windowGlow;
-          ctx.fillStyle = isLightTheme ? style.accentHex : color;
-          ctx.fillRect(x, y, w, h);
+        // Window frame
+        ctx.fillStyle = isNight ? '#262b33' : '#ffffff';
+        ctx.fillRect(x - 2, y - 2, w + 4, h + 4);
 
-          ectx.fillStyle = bright ? style.windowGlow : style.accentHex;
-          ectx.globalAlpha = bright ? 0.95 : 0.55;
+        // Glass pane
+        ctx.fillStyle = lit ? style.windowNightHex : isNight ? '#253140' : style.windowDayHex;
+        ctx.fillRect(x, y, w, h);
+
+        if (lit) {
+          ectx.fillStyle = '#d9b26a';
           ectx.fillRect(x, y, w, h);
-          ectx.globalAlpha = 1;
+        }
+      }
+    }
+  } else {
+    // Modern realistic office / civic building facade (subtle glass + stone spandrels)
+    const cols = 5 + (variant % 3);
+    const rows = 18;
+    const padX = 16;
+    const padY = 16;
+    const cw = (width - padX * 2) / cols;
+    const ch = (height - padY * 2) / rows;
+
+    // Horizontal concrete floor slabs
+    ctx.fillStyle = isNight ? 'rgba(0,0,0,0.22)' : 'rgba(0,0,0,0.07)';
+    for (let r = 0; r < rows; r++) {
+      ctx.fillRect(0, padY + r * ch - 2, width, 4);
+    }
+
+    for (let r = 0; r < rows; r++) {
+      const floorLit = rand() > 0.28;
+      for (let c = 0; c < cols; c++) {
+        const x = padX + c * cw + 4;
+        const y = padY + r * ch + 4;
+        const w = cw - 8;
+        const h = ch - 9;
+
+        const isLit = isNight && floorLit && rand() > 0.42;
+
+        if (isLit) {
+          ctx.fillStyle = style.windowNightHex;
+          ctx.fillRect(x, y, w, h);
+          ectx.fillStyle = '#cfad6b';
+          ectx.fillRect(x, y, w, h);
         } else {
-          ctx.fillStyle = isLightTheme ? '#9bb2c9' : style.windowDim;
+          // Daytime realistic reflective architectural glass with subtle sky gradient
+          const glassGrad = ctx.createLinearGradient(x, y, x, y + h);
+          if (isNight) {
+            glassGrad.addColorStop(0, '#222d3d');
+            glassGrad.addColorStop(1, '#1a2330');
+          } else {
+            glassGrad.addColorStop(0, style.windowDayHex);
+            glassGrad.addColorStop(1, '#3b5670');
+          }
+          ctx.fillStyle = glassGrad;
           ctx.fillRect(x, y, w, h);
         }
       }
-
-      // Horizontal floor slab accent every 6 floors
-      if (r > 0 && r % 6 === 0) {
-        const ly = padY + r * cellH - 2;
-        ctx.fillStyle = style.accentHex;
-        ctx.fillRect(8, ly, width - 16, 3);
-        ectx.fillStyle = style.accentHex;
-        ectx.fillRect(8, ly, width - 16, 3);
-      }
     }
+
+    // Subtle colored architectural frieze band near top (helps identify category without neon!)
+    ctx.fillStyle = style.accentHex;
+    ctx.fillRect(0, 6, width, 8);
   }
 
-  const map = new THREE.CanvasTexture(diffCanvas);
+  const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
-  map.wrapS = THREE.RepeatWrapping;
-  map.wrapT = THREE.RepeatWrapping;
   map.anisotropy = 8;
 
   const emissiveMap = new THREE.CanvasTexture(emCanvas);
   emissiveMap.colorSpace = THREE.SRGBColorSpace;
-  emissiveMap.wrapS = THREE.RepeatWrapping;
-  emissiveMap.wrapT = THREE.RepeatWrapping;
   emissiveMap.anisotropy = 8;
 
   const set = { map, emissiveMap };
@@ -164,145 +184,196 @@ export function getFacadeTextures(
   return set;
 }
 
-export function createGroundTexture(theme: ThemePalette): {
-  map: THREE.CanvasTexture;
-  emissiveMap: THREE.CanvasTexture;
-} {
+export function createCityGroundTexture(theme: ThemePalette): THREE.CanvasTexture {
   const size = 1024;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  const emCanvas = document.createElement('canvas');
-  emCanvas.width = size;
-  emCanvas.height = size;
-  const ectx = emCanvas.getContext('2d')!;
-
-  ctx.fillStyle = theme.isLight ? '#e4edf6' : '#080e1d';
+  // 1. Lush park grass base
+  ctx.fillStyle = theme.grassHex;
   ctx.fillRect(0, 0, size, size);
 
-  ectx.fillStyle = '#000000';
-  ectx.fillRect(0, 0, size, size);
+  // Subtle organic grass variation patches
+  ctx.fillStyle = theme.isNight ? 'rgba(255,255,255,0.03)' : 'rgba(255,255,255,0.07)';
+  for (let i = 0; i < 18; i++) {
+    ctx.fillRect((i * 113) % size, (i * 197) % size, 70, 52);
+  }
 
-  // Subtle architectural tile grid
-  const step = 32;
-  ctx.strokeStyle = theme.gridLine;
-  ctx.lineWidth = 1;
-  for (let i = 0; i <= size; i += step) {
+  // 2. Concrete city blocks (sidewalk plazas under the 3 neighborhoods)
+  const drawBlock = (x: number, y: number, w: number, h: number, tint?: string) => {
+    ctx.fillStyle = tint || theme.sidewalkHex;
     ctx.beginPath();
-    ctx.moveTo(i, 0);
-    ctx.lineTo(i, size);
+    ctx.roundRect(x, y, w, h, 14);
+    ctx.fill();
+    ctx.strokeStyle = theme.isNight ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.12)';
+    ctx.lineWidth = 2;
     ctx.stroke();
+  };
 
+  // Top-left: Apps District (Business Downtown)
+  drawBlock(44, 48, 534, 430);
+  // Bottom-left: LAN Devices District (Neighborhood + Modem Plaza)
+  drawBlock(44, 540, 534, 436);
+  // Right bank: Storage District (Warehouses across the canal)
+  drawBlock(696, 48, 284, 928);
+
+  // Central green park strips & plaza circle around the Modem roundabout
+  ctx.fillStyle = theme.grassHex;
+  ctx.beginPath();
+  ctx.roundRect(70, 566, 120, 96, 12);
+  ctx.fill();
+
+  // 3. Scenic Blue Canal separating City & Storage Warehouses
+  ctx.fillStyle = theme.sidewalkHex;
+  ctx.fillRect(606, 0, 74, size); // stone embankments
+  ctx.fillStyle = theme.waterHex;
+  ctx.fillRect(616, 0, 54, size);
+  // Gentle water ripple highlights
+  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+  ctx.lineWidth = 2;
+  for (let y = 30; y < size; y += 54) {
     ctx.beginPath();
-    ctx.moveTo(0, i);
-    ctx.lineTo(size, i);
+    ctx.moveTo(626, y);
+    ctx.lineTo(646, y);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(640, y + 22);
+    ctx.lineTo(660, y + 22);
     ctx.stroke();
   }
 
-  // District subtle zone pads: Left = Network Core (Cyan), Right = Storage Skyline (Amber)
-  ctx.fillStyle = theme.isLight ? 'rgba(2, 132, 199, 0.06)' : 'rgba(34, 211, 238, 0.05)';
-  ctx.fillRect(48, 64, 520, 896);
+  // 4. Realistic Asphalt Roads + Lane Dashes + Zebra Crosswalks
+  const drawRoad = (x1: number, y1: number, x2: number, y2: number, width: number) => {
+    // Curb edge
+    ctx.strokeStyle = theme.sidewalkHex;
+    ctx.lineWidth = width + 8;
+    ctx.lineCap = 'butt';
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
 
-  ctx.fillStyle = theme.isLight ? 'rgba(217, 119, 6, 0.07)' : 'rgba(245, 158, 11, 0.055)';
-  ctx.fillRect(600, 64, 376, 896);
-
-  // Major glowing avenues
-  const drawAvenue = (x1: number, y1: number, x2: number, y2: number, color: string, width = 14) => {
-    ctx.strokeStyle = theme.isLight ? '#c2d3e5' : '#0f1b33';
+    // Asphalt surface
+    ctx.strokeStyle = theme.roadHex;
     ctx.lineWidth = width;
     ctx.beginPath();
     ctx.moveTo(x1, y1);
     ctx.lineTo(x2, y2);
     ctx.stroke();
 
-    // Glowing centerline
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 2;
-    ctx.setLineDash([12, 14]);
+    // Subtle painted lane centerline
+    ctx.strokeStyle = theme.isNight ? 'rgba(241, 213, 130, 0.55)' : 'rgba(255, 245, 200, 0.72)';
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([14, 14]);
     ctx.beginPath();
     ctx.moveTo(x1, y1);
     ctx.lineTo(x2, y2);
     ctx.stroke();
     ctx.setLineDash([]);
-
-    if (!theme.isLight) {
-      ectx.strokeStyle = color;
-      ectx.lineWidth = 2.2;
-      ectx.setLineDash([12, 14]);
-      ectx.beginPath();
-      ectx.moveTo(x1, y1);
-      ectx.lineTo(x2, y2);
-      ectx.stroke();
-      ectx.setLineDash([]);
-    }
   };
 
-  // Central Boulevard separating Network Core & Storage Skyline
-  drawAvenue(584, 32, 584, 992, theme.roadGlow, 22);
-  // Horizontal cross-avenues
-  drawAvenue(32, 260, 992, 260, theme.roadGlow, 14);
-  drawAvenue(32, 512, 992, 512, theme.roadGlow, 16);
-  drawAvenue(32, 764, 992, 764, theme.roadGlow, 14);
-  // Vertical local streets
-  drawAvenue(210, 32, 210, 992, '#38bdf8', 12);
-  drawAvenue(396, 32, 396, 992, '#38bdf8', 12);
-  drawAvenue(788, 32, 788, 992, '#f59e0b', 12);
+  // Main horizontal boulevard (with bridge crossing the canal!)
+  drawRoad(18, 510, 1006, 510, 34);
+  // Upper & lower cross streets (with bridges)
+  drawRoad(18, 260, 1006, 260, 22);
+  drawRoad(18, 764, 1006, 764, 22);
+  // Vertical avenues
+  drawRoad(226, 18, 226, 1006, 22);
+  drawRoad(412, 18, 412, 1006, 24);
+  drawRoad(838, 18, 838, 1006, 22);
 
-  // Outer perimeter neon border
-  ctx.strokeStyle = theme.roadGlow;
-  ctx.lineWidth = 4;
-  ctx.strokeRect(20, 20, size - 40, size - 40);
-  if (!theme.isLight) {
-    ectx.strokeStyle = theme.roadGlow;
-    ectx.lineWidth = 4;
-    ectx.strokeRect(20, 20, size - 40, size - 40);
-  }
+  // Roundabout plaza at the Modem/Router hub (x=412, y=510)
+  ctx.fillStyle = theme.roadHex;
+  ctx.beginPath();
+  ctx.arc(412, 510, 48, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = theme.sidewalkHex;
+  ctx.beginPath();
+  ctx.arc(412, 510, 28, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = theme.grassHex;
+  ctx.beginPath();
+  ctx.arc(412, 510, 20, 0, Math.PI * 2);
+  ctx.fill();
 
-  // Intersection circuit nodes
-  const xs = [210, 396, 584, 788];
-  const ys = [260, 512, 764];
-  for (const x of xs) {
-    for (const y of ys) {
-      ctx.fillStyle = x > 600 ? '#f59e0b' : theme.roadGlow;
-      ctx.beginPath();
-      ctx.arc(x, y, 5, 0, Math.PI * 2);
-      ctx.fill();
-      if (!theme.isLight) {
-        ectx.fillStyle = x > 600 ? '#f59e0b' : theme.roadGlow;
-        ectx.beginPath();
-        ectx.arc(x, y, 5, 0, Math.PI * 2);
-        ectx.fill();
+  // Crisp white zebra crosswalks at key intersections
+  const drawCrosswalk = (cx: number, cy: number, vertical: boolean) => {
+    ctx.fillStyle = theme.isNight ? 'rgba(226,232,240,0.45)' : 'rgba(255,255,255,0.75)';
+    for (let i = -2; i <= 2; i++) {
+      if (vertical) {
+        ctx.fillRect(cx - 10, cy + i * 6 - 1.5, 20, 3);
+      } else {
+        ctx.fillRect(cx + i * 6 - 1.5, cy - 10, 3, 20);
       }
     }
-  }
+  };
+  drawCrosswalk(226, 486, false);
+  drawCrosswalk(226, 534, false);
+  drawCrosswalk(838, 486, false);
+  drawCrosswalk(838, 534, false);
 
-  const map = new THREE.CanvasTexture(canvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 16;
-
-  const emissiveMap = new THREE.CanvasTexture(emCanvas);
-  emissiveMap.colorSpace = THREE.SRGBColorSpace;
-  emissiveMap.anisotropy = 16;
-
-  return { map, emissiveMap };
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 16;
+  return tex;
 }
 
-export function getGlowSpriteTexture(): THREE.CanvasTexture {
-  if (glowSpriteTexture) return glowSpriteTexture;
-  const size = 128;
+export function createLabelSprite(
+  title: string,
+  subtitle: string | undefined,
+  accentHex: string,
+  isNight: boolean,
+): THREE.Sprite {
   const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
+  canvas.width = 384;
+  canvas.height = subtitle ? 92 : 64;
   const ctx = canvas.getContext('2d')!;
-  const grad = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  grad.addColorStop(0, 'rgba(255,255,255,1)');
-  grad.addColorStop(0.25, 'rgba(255,255,255,0.85)');
-  grad.addColorStop(0.55, 'rgba(255,255,255,0.22)');
-  grad.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
-  glowSpriteTexture = new THREE.CanvasTexture(canvas);
-  return glowSpriteTexture;
+
+  const pad = 8;
+  const w = canvas.width - pad * 2;
+  const h = canvas.height - pad * 2;
+
+  // Clean crisp pill background (no neon glow!)
+  ctx.fillStyle = isNight ? 'rgba(17, 24, 39, 0.88)' : 'rgba(255, 255, 255, 0.92)';
+  ctx.strokeStyle = isNight ? 'rgba(148, 163, 184, 0.35)' : 'rgba(15, 23, 42, 0.16)';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.roundRect(pad, pad, w, h, 14);
+  ctx.fill();
+  ctx.stroke();
+
+  // Left color category indicator pill
+  ctx.fillStyle = accentHex;
+  ctx.beginPath();
+  ctx.roundRect(pad + 10, pad + 12, 8, h - 24, 4);
+  ctx.fill();
+
+  // Title text
+  ctx.fillStyle = isNight ? '#f8fafc' : '#0f172a';
+  ctx.font = '700 24px "Inter", system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  const maxTitle = title.length > 22 ? `${title.slice(0, 20)}…` : title;
+  ctx.fillText(maxTitle, pad + 28, subtitle ? pad + 27 : canvas.height / 2 + 1);
+
+  if (subtitle) {
+    ctx.fillStyle = isNight ? '#94a3b8' : '#475569';
+    ctx.font = '600 18px "JetBrains Mono", monospace';
+    const maxSub = subtitle.length > 28 ? `${subtitle.slice(0, 26)}…` : subtitle;
+    ctx.fillText(maxSub, pad + 28, pad + 56);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({
+    map: tex,
+    transparent: true,
+    depthTest: false,
+  });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(subtitle ? 3.9 : 3.5, subtitle ? 0.94 : 0.6, 1);
+  sprite.renderOrder = 20;
+  return sprite;
 }

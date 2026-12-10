@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import dns from 'node:dns/promises';
 import os from 'node:os';
 import type {
   BuildingCategory,
   CityEvent,
-  GatewayType,
+  ExternalHubId,
   NetworkAppNode,
   RemoteEndpoint,
 } from '../shared/types.ts';
@@ -54,6 +55,8 @@ const KNOWN_MEDIA = [
   'zoom',
   'epicgameslauncher',
   'riotclient',
+  'valorant',
+  'league',
 ];
 const KNOWN_SYSTEM = [
   'svchost',
@@ -72,10 +75,13 @@ const KNOWN_SYSTEM = [
   'sihost',
   'taskhostw',
   'wininit',
+  'winword',
+  'excel',
+  'outlook',
 ];
 const KNOWN_SECURITY = ['msmpeng', 'defender', 'wireguard', 'openvpn', 'tailscaled', 'cloudflare', 'warp'];
 
-const SUSPICIOUS_PORTS = new Set([22, 23, 3389, 4444, 5900, 6667, 8081, 9001, 1337, 31337]);
+const SUSPICIOUS_PORTS = new Set([22, 23, 3389, 4444, 5900, 6667, 9001, 1337, 31337]);
 
 function classifyApp(rawName: string): BuildingCategory {
   const lower = rawName.toLowerCase().replace(/\.exe$/i, '');
@@ -84,7 +90,7 @@ function classifyApp(rawName: string): BuildingCategory {
   if (KNOWN_DEV.some((k) => lower.includes(k))) return 'dev';
   if (KNOWN_MEDIA.some((k) => lower.includes(k))) return 'media';
   if (KNOWN_SYSTEM.some((k) => lower.includes(k))) return 'system';
-  return 'unknown';
+  return 'other';
 }
 
 function prettifyName(rawName: string): string {
@@ -100,16 +106,19 @@ function prettifyName(rawName: string): string {
     spotify: 'Spotify',
     steam: 'Steam',
     steamwebhelper: 'Steam Web',
+    riotclientservices: 'Riot Client',
     svchost: 'Windows Servisleri',
     system: 'Sistem Çekirdeği',
     onedrive: 'OneDrive',
     telegram: 'Telegram',
     docker: 'Docker Engine',
     antigravity: 'Antigravity',
+    winword: 'Microsoft Word',
+    searchhost: 'Windows Arama',
   };
   const key = clean.toLowerCase();
   if (map[key]) return map[key];
-  return clean.length > 22 ? `${clean.slice(0, 20)}…` : clean;
+  return clean.length > 20 ? `${clean.slice(0, 18)}…` : clean;
 }
 
 function isPrivateOrLocalIp(ip: string): boolean {
@@ -137,12 +146,68 @@ function isPrivateOrLocalIp(ip: string): boolean {
   return false;
 }
 
-function classifyGateway(port: number, isExternal: boolean, isNew: boolean): GatewayType {
-  if (!isExternal) return 'dns';
-  if (port === 53 || port === 853) return 'dns';
-  if (port === 443 || port === 80 || port === 8443) return 'web';
-  if (isNew || SUSPICIOUS_PORTS.has(port)) return 'unknown';
-  return 'cloud';
+// Human-readable service recognition from common IP prefixes or reverse DNS hostname
+function identifyService(ip: string, port: number, isExternal: boolean, rdns?: string): {
+  serviceName: string;
+  hub: ExternalHubId;
+} {
+  if (!isExternal) {
+    if (ip === '127.0.0.1' || ip === '::1') return { serviceName: 'Yerel Bilgisayar (Loopback)', hub: 'dns' };
+    return { serviceName: 'Yerel Ağ (LAN)', hub: 'dns' };
+  }
+  if (port === 53 || port === 853) {
+    if (ip === '1.1.1.1' || ip === '1.0.0.1') return { serviceName: 'Cloudflare DNS', hub: 'dns' };
+    if (ip === '8.8.8.8' || ip === '8.8.4.4') return { serviceName: 'Google DNS', hub: 'dns' };
+    return { serviceName: 'DNS Sunucusu', hub: 'dns' };
+  }
+
+  const host = (rdns || '').toLowerCase();
+  if (host.includes('1e100.net') || host.includes('google') || ip.startsWith('142.250.') || ip.startsWith('172.217.') || ip.startsWith('216.58.')) {
+    return { serviceName: 'Google / YouTube', hub: 'web' };
+  }
+  if (host.includes('cloudflare') || ip.startsWith('104.16.') || ip.startsWith('104.18.') || ip.startsWith('172.64.') || ip.startsWith('172.67.') || ip.startsWith('162.159.')) {
+    return { serviceName: 'Cloudflare CDN', hub: 'cloud' };
+  }
+  if (host.includes('github') || ip.startsWith('140.82.')) {
+    return { serviceName: 'GitHub', hub: 'cloud' };
+  }
+  if (host.includes('riot') || ip.startsWith('104.160.') || ip.startsWith('162.249.')) {
+    return { serviceName: 'Riot Games', hub: 'gaming' };
+  }
+  if (host.includes('valve') || host.includes('steam') || ip.startsWith('155.133.') || ip.startsWith('162.254.')) {
+    return { serviceName: 'Steam / Valve', hub: 'gaming' };
+  }
+  if (host.includes('discord') || ip.startsWith('66.22.')) {
+    return { serviceName: 'Discord', hub: 'gaming' };
+  }
+  if (host.includes('microsoft') || host.includes('msn') || host.includes('azure') || ip.startsWith('20.') || ip.startsWith('13.107.') || ip.startsWith('52.') || ip.startsWith('4.150.')) {
+    return { serviceName: 'Microsoft / Azure', hub: 'cloud' };
+  }
+  if (host.includes('amazonaws') || ip.startsWith('54.') || ip.startsWith('3.') || ip.startsWith('18.') || ip.startsWith('34.') || ip.startsWith('35.')) {
+    return { serviceName: 'Amazon AWS', hub: 'cloud' };
+  }
+  if (host.includes('akamai') || ip.startsWith('23.') || ip.startsWith('104.64.')) {
+    return { serviceName: 'Akamai CDN', hub: 'web' };
+  }
+  if (host.includes('fastly') || ip.startsWith('151.101.')) {
+    return { serviceName: 'Fastly CDN', hub: 'web' };
+  }
+  if (host.includes('facebook') || host.includes('fbcdn') || host.includes('whatsapp') || ip.startsWith('157.240.') || ip.startsWith('31.13.')) {
+    return { serviceName: 'Meta / WhatsApp', hub: 'web' };
+  }
+  if (ip.startsWith('149.154.') || ip.startsWith('91.108.')) {
+    return { serviceName: 'Telegram', hub: 'web' };
+  }
+  if (host) {
+    const parts = host.split('.');
+    const clean = parts.length >= 2 ? `${parts[parts.length - 2]}.${parts[parts.length - 1]}` : host;
+    return { serviceName: clean, hub: port === 443 || port === 80 ? 'web' : 'cloud' };
+  }
+
+  return {
+    serviceName: port === 443 || port === 80 ? 'Web Sunucusu' : `Dış Sunucu (:${port})`,
+    hub: port === 443 || port === 80 ? 'web' : 'cloud',
+  };
 }
 
 function parseAddress(token: string): { ip: string; port: number } | null {
@@ -165,7 +230,9 @@ function parseAddress(token: string): { ip: string; port: number } | null {
 export class NetworkCollector {
   private pidNameCache = new Map<number, string>();
   private lastPidRefresh = 0;
-  private knownEndpoints = new Map<string, number>(); // key: appId|ip -> firstSeen
+  private knownEndpoints = new Map<string, number>();
+  private rdnsCache = new Map<string, string>();
+  private rdnsPending = new Set<string>();
   private trustedApps = new Set<string>();
   private baselineEstablished = false;
   private pollCount = 0;
@@ -174,31 +241,14 @@ export class NetworkCollector {
   private currentRxBps = 0;
   private currentTxBps = 0;
   private events: CityEvent[] = [];
-  private manualAlerts = new Map<string, string>(); // appId -> reason
 
   constructor() {
-    this.pushEvent('info', 'Ağ İzleyici Başlatıldı', 'Canlı soketler ve arayüz trafiği izleniyor.');
+    this.pushEvent('info', 'Canlı Ağ İzleyici Hazır', 'Gerçek soketler, uygulamalar ve yerel ağ cihazları okunuyor.');
   }
 
   public trustApp(appId: string): void {
     this.trustedApps.add(appId);
-    this.manualAlerts.delete(appId);
-    this.pushEvent('info', 'Uygulama Güvenilir İşaretlendi', `${appId} için alarm susturuldu.`, appId);
-  }
-
-  public untrustApp(appId: string): void {
-    this.trustedApps.delete(appId);
-  }
-
-  public triggerManualAlert(appId: string, displayName: string): void {
-    this.trustedApps.delete(appId);
-    this.manualAlerts.set(appId, 'Test amaçlı bilinmeyen dış sunucu bağlantısı simüle edildi (Port 4444)');
-    this.pushEvent(
-      'alert',
-      `Alarm: ${displayName}`,
-      'Yeni harici uç noktaya şüpheli bağlantı algılandı (185.220.101.42:4444)',
-      appId,
-    );
+    this.pushEvent('info', 'Güvenilir İşaretlendi', `${appId} için uyarı kapatıldı.`, appId);
   }
 
   public getEvents(): CityEvent[] {
@@ -227,9 +277,27 @@ export class NetworkCollector {
       buildingId,
     };
     this.events.unshift(evt);
-    if (this.events.length > 40) {
-      this.events.length = 40;
+    if (this.events.length > 35) {
+      this.events.length = 35;
     }
+  }
+
+  private queueRdns(ip: string): void {
+    if (this.rdnsCache.has(ip) || this.rdnsPending.has(ip) || this.rdnsPending.size > 12) return;
+    this.rdnsPending.add(ip);
+    void Promise.race([
+      dns.reverse(ip),
+      new Promise<string[]>((resolve) => setTimeout(() => resolve([]), 900)),
+    ])
+      .then((names) => {
+        this.rdnsCache.set(ip, names[0] || '');
+      })
+      .catch(() => {
+        this.rdnsCache.set(ip, '');
+      })
+      .finally(() => {
+        this.rdnsPending.delete(ip);
+      });
   }
 
   private async refreshPidNames(): Promise<void> {
@@ -251,15 +319,11 @@ export class NetworkCollector {
           const trimmed = line.trim();
           if (!trimmed) continue;
           const match = trimmed.match(/^"([^"]+)","(\d+)"/);
-          if (match) {
-            nextMap.set(Number(match[2]), match[1]);
-          }
+          if (match) nextMap.set(Number(match[2]), match[1]);
         }
-        if (nextMap.size > 0) {
-          this.pidNameCache = nextMap;
-        }
+        if (nextMap.size > 0) this.pidNameCache = nextMap;
       } catch {
-        // Keep previous cache on transient failure
+        // keep cache
       }
     } else {
       try {
@@ -322,7 +386,7 @@ export class NetworkCollector {
           }
         }
       } catch {
-        // Return empty on error
+        // ignore
       }
     } else {
       try {
@@ -381,7 +445,7 @@ export class NetworkCollector {
           this.lastNetSample = { rx, tx, ts: now };
         }
       } catch {
-        // Ignore transient powershell hiccup
+        // ignore
       }
     }
   }
@@ -421,8 +485,10 @@ export class NetworkCollector {
       entry.totalCount += 1;
 
       const isExternal = !isPrivateOrLocalIp(conn.remoteIp);
-      if (conn.remoteIp === '0.0.0.0' && conn.protocol === 'UDP') {
-        continue;
+      if (conn.remoteIp === '0.0.0.0' && conn.protocol === 'UDP') continue;
+
+      if (isExternal) {
+        this.queueRdns(conn.remoteIp);
       }
 
       const knownKey = `${appId}|${conn.remoteIp}`;
@@ -432,12 +498,13 @@ export class NetworkCollector {
       if (!firstSeen) {
         firstSeen = now;
         this.knownEndpoints.set(knownKey, firstSeen);
-        if (this.baselineEstablished && isExternal) {
-          isNew = true;
-        }
-      } else if (this.baselineEstablished && isExternal && now - firstSeen < 45_000) {
+        if (this.baselineEstablished && isExternal) isNew = true;
+      } else if (this.baselineEstablished && isExternal && now - firstSeen < 40_000) {
         isNew = true;
       }
+
+      const rdns = this.rdnsCache.get(conn.remoteIp);
+      const { serviceName, hub } = identifyService(conn.remoteIp, conn.remotePort, isExternal, rdns);
 
       const epKey = `${conn.protocol}:${conn.remoteIp}:${conn.remotePort}`;
       if (!entry.endpoints.has(epKey)) {
@@ -448,53 +515,54 @@ export class NetworkCollector {
           state: conn.state,
           isExternal,
           isNew,
-          gateway: classifyGateway(conn.remotePort, isExternal, isNew),
+          serviceName,
+          hub,
           firstSeen,
         });
       }
     }
 
-    const totalBps = Math.max(12_000, this.currentRxBps + this.currentTxBps);
-    let totalExternalConns = 0;
-
+    const totalBps = Math.max(4_000, this.currentRxBps + this.currentTxBps);
     const nodes: NetworkAppNode[] = [];
+
     for (const [appId, entry] of grouped.entries()) {
       const endpoints = Array.from(entry.endpoints.values());
-      const externalCount = endpoints.filter((e) => e.isExternal).length;
-      totalExternalConns += externalCount;
+      const externalEndpoints = endpoints.filter((e) => e.isExternal);
+      const externalCount = externalEndpoints.length;
+
+      const serviceSet = new Set<string>();
+      for (const ep of externalEndpoints) {
+        serviceSet.add(ep.serviceName);
+      }
+      if (serviceSet.size === 0 && endpoints.length > 0) {
+        serviceSet.add('Yerel Ağ');
+      }
 
       const category = classifyApp(entry.rawName);
       const displayName = prettifyName(entry.rawName);
       const trusted = this.trustedApps.has(appId);
 
-      const newExternal = endpoints.filter((e) => e.isExternal && e.isNew);
-      const suspiciousPort = endpoints.find((e) => e.isExternal && SUSPICIOUS_PORTS.has(e.port));
-      const manualReason = this.manualAlerts.get(appId);
+      const newExternal = externalEndpoints.filter((e) => e.isNew);
+      const suspiciousPort = externalEndpoints.find((e) => SUSPICIOUS_PORTS.has(e.port));
 
       let hasAlert = false;
       let alertReason: string | undefined;
 
       if (!trusted) {
-        if (manualReason) {
+        if (suspiciousPort) {
           hasAlert = true;
-          alertReason = manualReason;
-        } else if (suspiciousPort) {
+          alertReason = `Olağandışı harici port bağlantısı: ${suspiciousPort.ip}:${suspiciousPort.port}`;
+        } else if (newExternal.length > 0 && category === 'other') {
           hasAlert = true;
-          alertReason = `Olağandışı harici port (${suspiciousPort.ip}:${suspiciousPort.port})`;
-        } else if (newExternal.length > 0 && category === 'unknown') {
-          hasAlert = true;
-          alertReason = `Tanınmayan uygulama yeni dış sunucuya bağlandı (${newExternal[0].ip}:${newExternal[0].port})`;
-        } else if (newExternal.length >= 2) {
-          hasAlert = true;
-          alertReason = `${newExternal.length} yeni harici IP adresine bağlantı açıldı (${newExternal[0].ip})`;
+          alertReason = `Tanınmayan uygulama yeni dış sunucuya bağlandı (${newExternal[0].serviceName} · ${newExternal[0].ip})`;
         }
       }
 
       if (hasAlert && newExternal.length > 0 && now - newExternal[0].firstSeen < 3500) {
         this.pushEvent(
           'alert',
-          `Yeni Dış Bağlantı: ${displayName}`,
-          `${newExternal[0].ip}:${newExternal[0].port} (${newExternal[0].protocol})`,
+          `Yeni Bağlantı: ${displayName}`,
+          `${newExternal[0].serviceName} (${newExternal[0].ip}:${newExternal[0].port})`,
           appId,
         );
       }
@@ -508,7 +576,8 @@ export class NetworkCollector {
         connectionCount: entry.totalCount,
         externalCount,
         estimatedTrafficKbps: 0,
-        endpoints: endpoints.slice(0, 16),
+        endpoints: endpoints.slice(0, 18),
+        connectedServices: Array.from(serviceSet).slice(0, 5),
         hasAlert,
         alertReason,
         trusted,
@@ -516,14 +585,12 @@ export class NetworkCollector {
       });
     }
 
-    // Weight estimated traffic per app proportional to external connections + active sockets
     const totalWeight = nodes.reduce((acc, n) => acc + n.externalCount * 3 + n.connectionCount, 0) || 1;
     for (const node of nodes) {
       const weight = node.externalCount * 3 + node.connectionCount;
       node.estimatedTrafficKbps = Math.round(((totalBps * (weight / totalWeight)) / 1024) * 10) / 10;
     }
 
-    // Sort by alert -> external count -> total connections, cap at top 18 for crisp city layout
     nodes.sort((a, b) => {
       if (a.hasAlert !== b.hasAlert) return a.hasAlert ? -1 : 1;
       if (b.externalCount !== a.externalCount) return b.externalCount - a.externalCount;
@@ -534,11 +601,11 @@ export class NetworkCollector {
       this.baselineEstablished = true;
       this.pushEvent(
         'info',
-        'Ağ Referans Haritası Hazır',
-        `${nodes.length} aktif uygulama ve ${totalExternalConns} dış uç nokta kaydedildi.`,
+        'Ağ Haritası Oluşturuldu',
+        `${nodes.length} aktif uygulama canlı olarak izleniyor.`,
       );
     }
 
-    return nodes.slice(0, 18);
+    return nodes.slice(0, 15);
   }
 }

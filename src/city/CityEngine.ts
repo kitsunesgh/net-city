@@ -1,14 +1,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { CitySnapshot, CityTheme, DistrictType } from '../../shared/types.ts';
 import { CITY_THEMES } from './themes.ts';
-import { createGroundTexture, getGlowSpriteTexture } from './textures.ts';
+import { createCityGroundTexture, createLabelSprite } from './textures.ts';
 import { createCityBuilding, type CityBuildingInstance } from './BuildingFactory.ts';
 import { TrafficSystem } from './TrafficSystem.ts';
+import { formatBytes } from '../utils/format.ts';
 
 export interface HoverInfo {
   buildingId: string;
@@ -22,24 +19,33 @@ export interface CityEngineCallbacks {
   onHover: (info: HoverInfo | null) => void;
 }
 
-const NETWORK_SLOTS: [number, number][] = [
-  // Block grid on the left side of the central boulevard (x < 1.5)
-  [-11.8, -11.4], [-7.2, -11.4], [-2.5, -11.4],
-  [-11.8, -7.2],  [-7.2, -7.2],  [-2.5, -7.2],
-  [-11.8, -2.4],  [-7.2, -2.4],  [-2.5, -2.4],
-  [-11.8, 2.4],   [-7.2, 2.4],   [-2.5, 2.4],
-  [-11.8, 7.2],   [-7.2, 7.2],   [-2.5, 7.2],
-  [-11.8, 11.4],  [-7.2, 11.4],  [-2.5, 11.4],
+// 1. Apps District (Top-left downtown office blocks, z < -1.5, x < 2.2)
+const APP_SLOTS: [number, number][] = [
+  [-12.2, -12.2], [-7.4, -12.2], [-2.2, -12.2], [1.6, -12.2],
+  [-12.2, -8.8],  [-7.4, -8.8],  [-2.2, -8.8],  [1.6, -8.8],
+  [-12.2, -4.6],  [-7.4, -4.6],  [-2.2, -4.6],  [1.6, -4.6],
+  [-12.2, -2.0],  [-7.4, -2.0],  [-2.2, -2.0],
 ];
 
+// 2. Modem / Router stands right at the central roundabout (x = -3.1, z = 0)
+const ROUTER_SLOT: [number, number] = [-3.1, 0.0];
+
+// 3. LAN Devices Neighborhood (Bottom-left residential blocks around the Modem, z > 2.2, x < 2.2)
+const LAN_SLOTS: [number, number][] = [
+  [-7.2, 3.8],   [-2.2, 3.8],   [1.4, 3.8],
+  [-12.2, 5.4],  [-7.2, 6.4],   [-2.2, 6.4],   [1.4, 6.4],
+  [-12.2, 9.8],  [-7.2, 9.8],   [-2.2, 9.8],   [1.4, 9.8],
+  [-12.2, 13.0], [-7.2, 13.0],  [-2.2, 13.0],
+];
+
+// 4. Storage Warehouses across the blue canal (x > 6.8)
 const STORAGE_SLOTS: [number, number][] = [
-  // Monumental skyline avenue on the right side (x > 4.0)
-  [5.4, -10.8],  [10.8, -10.8],
-  [5.4, -6.2],   [10.8, -6.2],
-  [5.4, -1.8],   [10.8, -1.8],
-  [5.4, 2.6],    [10.8, 2.6],
-  [5.4, 7.0],    [10.8, 7.0],
-  [5.4, 11.2],   [10.8, 11.2],
+  [7.6, -12.0], [12.4, -12.0],
+  [7.6, -6.4],  [12.4, -6.4],
+  [7.6, -2.0],  [12.4, -2.0],
+  [7.6, 3.4],   [12.4, 3.4],
+  [7.6, 9.2],   [12.4, 9.2],
+  [7.6, 13.2],  [12.4, 13.2],
 ];
 
 function hashString(str: string): number {
@@ -58,20 +64,19 @@ export class CityEngine {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private renderer: THREE.WebGLRenderer;
-  private composer: EffectComposer;
-  private bloomPass: UnrealBloomPass;
   private controls: OrbitControls;
 
   private ambientLight: THREE.AmbientLight;
   private hemiLight: THREE.HemisphereLight;
-  private keyLight: THREE.DirectionalLight;
-  private rimLight: THREE.DirectionalLight;
+  private sunLight: THREE.DirectionalLight;
+  private fillLight: THREE.DirectionalLight;
 
   private islandGroup = new THREE.Group();
   private islandTopMesh!: THREE.Mesh;
-  private islandBaseMesh!: THREE.Mesh;
-  private underGlowMesh!: THREE.Mesh;
-  private particles!: THREE.Points;
+  private islandPlinthMesh!: THREE.Mesh;
+  private islandSoilMesh!: THREE.Mesh;
+  private propsGroup = new THREE.Group();
+  private zoneSignsGroup = new THREE.Group();
 
   private buildingsGroup = new THREE.Group();
   private buildings = new Map<string, CityBuildingInstance>();
@@ -81,6 +86,7 @@ export class CityEngine {
   private hoverRing: THREE.Mesh;
   private selectedId: string | null = null;
   private hoveredId: string | null = null;
+  private showLabels = true;
 
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2(-99, -99);
@@ -88,13 +94,11 @@ export class CityEngine {
   private isDragging = false;
   private pointerDownPos = { x: 0, y: 0 };
 
-  private currentTheme: CityTheme = 'cyber-night';
+  private currentTheme: CityTheme = 'daylight';
   private lastSnapshot: CitySnapshot | null = null;
   private clock = new THREE.Clock();
   private rafId = 0;
-  private autoRotate = false;
 
-  // Smooth camera transition
   private cameraTargetGoal: THREE.Vector3 | null = null;
   private cameraPosGoal: THREE.Vector3 | null = null;
 
@@ -107,10 +111,11 @@ export class CityEngine {
 
     this.scene = new THREE.Scene();
 
-    // Crisp low-FOV isometric-style perspective camera
-    this.camera = new THREE.PerspectiveCamera(30, width / height, 0.5, 220);
-    this.camera.position.set(29, 25, 29);
+    // Crisp architectural isometric-vantage camera
+    this.camera = new THREE.PerspectiveCamera(28, width / height, 0.5, 220);
+    this.camera.position.set(30, 27, 32);
 
+    // Direct clean renderer — NO neon bloom glare!
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
@@ -120,69 +125,62 @@ export class CityEngine {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.toneMappingExposure = 1.04;
     container.appendChild(this.renderer.domElement);
 
-    // Post-processing with selective bloom
-    this.composer = new EffectComposer(this.renderer);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.72, 0.55, 0.32);
-    this.composer.addPass(this.bloomPass);
-    this.composer.addPass(new OutputPass());
-
-    // Controls
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.06;
-    this.controls.maxPolarAngle = Math.PI / 2.15;
-    this.controls.minPolarAngle = 0.25;
+    this.controls.maxPolarAngle = Math.PI / 2.18;
+    this.controls.minPolarAngle = 0.24;
     this.controls.minDistance = 14;
-    this.controls.maxDistance = 78;
-    this.controls.target.set(0, 2.2, 0);
-    this.controls.autoRotateSpeed = 0.45;
+    this.controls.maxDistance = 82;
+    this.controls.target.set(-0.5, 1.8, 0.5);
+    this.controls.autoRotateSpeed = 0.35;
 
-    // Lights
-    this.ambientLight = new THREE.AmbientLight(0x1e2c4a, 0.9);
-    this.hemiLight = new THREE.HemisphereLight(0x4cc9f0, 0x0b1021, 0.65);
+    // Natural sunlight & architectural sky fill
+    this.ambientLight = new THREE.AmbientLight(0xf4f7fb, 0.72);
+    this.hemiLight = new THREE.HemisphereLight(0xd9ecff, 0x8fa382, 0.85);
 
-    this.keyLight = new THREE.DirectionalLight(0xcce8ff, 1.9);
-    this.keyLight.position.set(24, 38, 18);
-    this.keyLight.castShadow = true;
-    this.keyLight.shadow.mapSize.set(2048, 2048);
-    this.keyLight.shadow.camera.near = 5;
-    this.keyLight.shadow.camera.far = 110;
-    const d = 22;
-    this.keyLight.shadow.camera.left = -d;
-    this.keyLight.shadow.camera.right = d;
-    this.keyLight.shadow.camera.top = d;
-    this.keyLight.shadow.camera.bottom = -d;
-    this.keyLight.shadow.bias = -0.0005;
+    this.sunLight = new THREE.DirectionalLight(0xfff6e5, 2.15);
+    this.sunLight.position.set(28, 42, 22);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.camera.near = 6;
+    this.sunLight.shadow.camera.far = 115;
+    const d = 24;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.bias = -0.0004;
 
-    this.rimLight = new THREE.DirectionalLight(0x9b5de5, 1.25);
-    this.rimLight.position.set(-28, 18, -22);
+    this.fillLight = new THREE.DirectionalLight(0xb7d4f2, 0.55);
+    this.fillLight.position.set(-24, 18, -22);
 
-    this.scene.add(this.ambientLight, this.hemiLight, this.keyLight, this.rimLight);
+    this.scene.add(this.ambientLight, this.hemiLight, this.sunLight, this.fillLight);
 
-    // Island foundation, buildings, traffic, atmospheric dust
     this.buildIsland();
-    this.buildAmbientParticles();
+    this.buildCityParksAndBridges();
     this.scene.add(this.islandGroup);
+    this.scene.add(this.propsGroup);
+    this.scene.add(this.zoneSignsGroup);
     this.scene.add(this.buildingsGroup);
 
     this.trafficSystem = new TrafficSystem();
     this.scene.add(this.trafficSystem.root);
 
-    // Selection & hover floor rings
-    const ringGeo = new THREE.RingGeometry(1.55, 1.8, 4);
+    // Subtle crisp architectural ground selection brackets
+    const ringGeo = new THREE.RingGeometry(1.5, 1.72, 4);
     ringGeo.rotateX(-Math.PI / 2);
     ringGeo.rotateY(Math.PI / 4);
 
     this.selectionRing = new THREE.Mesh(
       ringGeo,
       new THREE.MeshBasicMaterial({
-        color: 0x38bdf8,
+        color: 0x2563eb,
         transparent: true,
-        opacity: 0.95,
+        opacity: 0.9,
         side: THREE.DoubleSide,
       }),
     );
@@ -192,41 +190,36 @@ export class CityEngine {
     this.hoverRing = new THREE.Mesh(
       ringGeo.clone(),
       new THREE.MeshBasicMaterial({
-        color: 0xffffff,
+        color: 0x0f172a,
         transparent: true,
-        opacity: 0.55,
+        opacity: 0.45,
         side: THREE.DoubleSide,
       }),
     );
     this.hoverRing.visible = false;
     this.scene.add(this.hoverRing);
 
-    this.setTheme('cyber-night');
+    this.setTheme('daylight');
     this.bindEvents();
     this.animate();
   }
 
   private buildIsland(): void {
     const palette = CITY_THEMES[this.currentTheme];
-    const groundTex = createGroundTexture(palette);
+    const groundMap = createCityGroundTexture(palette);
 
-    // Top city deck
-    const topGeo = new THREE.BoxGeometry(30, 0.5, 30);
     const sideMat = new THREE.MeshStandardMaterial({
-      color: palette.islandSide,
-      roughness: 0.5,
-      metalness: 0.65,
+      color: palette.plinthSide,
+      roughness: 0.85,
+      metalness: 0.05,
     });
     const topMat = new THREE.MeshStandardMaterial({
-      map: groundTex.map,
-      emissiveMap: groundTex.emissiveMap,
-      emissive: new THREE.Color(0xffffff),
-      emissiveIntensity: 1.15,
-      roughness: 0.55,
-      metalness: 0.35,
+      map: groundMap,
+      roughness: 0.88,
+      metalness: 0.04,
     });
 
-    this.islandTopMesh = new THREE.Mesh(topGeo, [
+    this.islandTopMesh = new THREE.Mesh(new THREE.BoxGeometry(32, 0.55, 32), [
       sideMat,
       sideMat,
       topMat,
@@ -234,103 +227,122 @@ export class CityEngine {
       sideMat,
       sideMat,
     ]);
-    this.islandTopMesh.position.y = -0.25;
+    this.islandTopMesh.position.y = -0.275;
     this.islandTopMesh.receiveShadow = true;
     this.islandGroup.add(this.islandTopMesh);
 
-    // Stepped metallic underside chassis (floating diorama plinth)
-    const baseGeo = new THREE.CylinderGeometry(20.2, 16.5, 2.2, 4);
-    baseGeo.rotateY(Math.PI / 4);
-    const baseMat = new THREE.MeshStandardMaterial({
-      color: 0x0b1224,
-      roughness: 0.45,
-      metalness: 0.72,
-    });
-    this.islandBaseMesh = new THREE.Mesh(baseGeo, baseMat);
-    this.islandBaseMesh.position.y = -1.6;
-    this.islandGroup.add(this.islandBaseMesh);
+    // Physical architectural maquette layered stone/earth base
+    this.islandPlinthMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(31.8, 0.9, 31.8),
+      new THREE.MeshStandardMaterial({ color: palette.plinthSide, roughness: 0.9 }),
+    );
+    this.islandPlinthMesh.position.y = -1.0;
+    this.islandGroup.add(this.islandPlinthMesh);
 
-    // Luminous cyan rim rail around the floating island
-    const railGeo = new THREE.BoxGeometry(30.35, 0.14, 30.35);
-    const railMat = new THREE.MeshStandardMaterial({
-      color: 0x22d3ee,
-      emissive: 0x22d3ee,
-      emissiveIntensity: 1.6,
-    });
-    const rail = new THREE.Mesh(railGeo, railMat);
-    rail.position.y = -0.42;
-    this.islandGroup.add(rail);
-
-    // Subtle plasma halo underneath the floating island
-    const glowPlane = new THREE.PlaneGeometry(42, 42);
-    glowPlane.rotateX(-Math.PI / 2);
-    const glowMat = new THREE.MeshBasicMaterial({
-      map: getGlowSpriteTexture(),
-      color: 0x0ea5e9,
-      transparent: true,
-      opacity: 0.22,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    this.underGlowMesh = new THREE.Mesh(glowPlane, glowMat);
-    this.underGlowMesh.position.y = -3.1;
-    this.islandGroup.add(this.underGlowMesh);
-
-    // District glowing ground beacons (subtle corner signs)
-    const addZoneSign = (text: string, color: string, pos: THREE.Vector3) => {
-      const canvas = document.createElement('canvas');
-      canvas.width = 512;
-      canvas.height = 96;
-      const ctx = canvas.getContext('2d')!;
-      ctx.fillStyle = 'rgba(5, 10, 24, 0.75)';
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.roundRect(8, 12, 496, 72, 16);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = color;
-      ctx.font = '700 28px "Space Grotesk", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(text, 256, 50);
-
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      const sprite = new THREE.Sprite(
-        new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0.92 }),
-      );
-      sprite.scale.set(6.2, 1.15, 1);
-      sprite.position.copy(pos);
-      this.islandGroup.add(sprite);
-    };
-
-    addZoneSign('AĞ ÇEKİRDEĞİ BÖLGESİ', '#22d3ee', new THREE.Vector3(-7.0, 0.95, 14.3));
-    addZoneSign('DEPOLAMA GÖKDELENLERİ', '#f59e0b', new THREE.Vector3(8.2, 0.95, 14.3));
+    this.islandSoilMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(31.2, 1.1, 31.2),
+      new THREE.MeshStandardMaterial({ color: palette.plinthSoil, roughness: 0.95 }),
+    );
+    this.islandSoilMesh.position.y = -2.0;
+    this.islandGroup.add(this.islandSoilMesh);
   }
 
-  private buildAmbientParticles(): void {
-    const count = 240;
-    const positions = new Float32Array(count * 3);
-    for (let i = 0; i < count; i++) {
-      positions[i * 3] = (Math.random() - 0.5) * 68;
-      positions[i * 3 + 1] = -2 + Math.random() * 28;
-      positions[i * 3 + 2] = (Math.random() - 0.5) * 68;
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const mat = new THREE.PointsMaterial({
-      size: 0.42,
-      map: getGlowSpriteTexture(),
-      color: 0x7dd3fc,
-      transparent: true,
-      opacity: 0.48,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
+  private buildCityParksAndBridges(): void {
+    // Low-poly park & street trees!
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4f3a, roughness: 0.95 });
+    const leafMatA = new THREE.MeshStandardMaterial({ color: 0x4f8a4b, roughness: 0.85 });
+    const leafMatB = new THREE.MeshStandardMaterial({ color: 0x629e57, roughness: 0.85 });
+    const leafMatC = new THREE.MeshStandardMaterial({ color: 0x3f7543, roughness: 0.85 });
+
+    const treeCoords: [number, number, number][] = [
+      // Park grove near LAN neighborhood
+      [-12.6, 2.2, 1.0], [-11.4, 2.6, 0.85], [-10.3, 2.1, 1.1],
+      [-12.2, 3.4, 0.9], [-10.8, 3.5, 0.8],
+      // Canal bank promenade trees
+      [2.6, -13.4, 0.95], [2.6, -10.0, 0.9], [2.6, -3.4, 1.0],
+      [2.6, 2.2, 0.95], [2.6, 5.4, 0.85], [2.6, 11.4, 1.0],
+      [5.4, -13.6, 0.9], [5.4, -4.4, 0.95], [5.4, 1.8, 0.85], [5.4, 11.2, 1.0],
+      // Roundabout park trees around Modem plaza
+      [-4.2, -0.7, 0.72], [-2.0, 0.8, 0.72],
+      // City perimeter trees
+      [-14.6, -13.8, 1.05], [-14.6, -7.2, 0.9], [-14.6, 1.4, 0.95], [-14.6, 12.6, 1.0],
+      [14.6, -13.8, 0.95], [14.6, 0.6, 0.9], [14.6, 13.8, 1.05],
+    ];
+
+    const trunkGeo = new THREE.CylinderGeometry(0.08, 0.12, 0.55, 6);
+    const pineGeo = new THREE.ConeGeometry(0.46, 1.15, 7);
+    const roundGeo = new THREE.DodecahedronGeometry(0.44, 0);
+
+    treeCoords.forEach(([x, z, scale], i) => {
+      const tree = new THREE.Group();
+      tree.position.set(x, 0, z);
+      tree.scale.setScalar(scale);
+
+      const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+      trunk.position.y = 0.27;
+      trunk.castShadow = true;
+      tree.add(trunk);
+
+      const leafMat = i % 3 === 0 ? leafMatA : i % 3 === 1 ? leafMatB : leafMatC;
+      const foliage =
+        i % 2 === 0
+          ? new THREE.Mesh(pineGeo, leafMat)
+          : new THREE.Mesh(roundGeo, leafMat);
+      foliage.position.y = i % 2 === 0 ? 0.95 : 0.82;
+      foliage.castShadow = true;
+      foliage.receiveShadow = true;
+      tree.add(foliage);
+
+      this.propsGroup.add(tree);
     });
-    this.particles = new THREE.Points(geo, mat);
-    this.scene.add(this.particles);
+
+    // Architectural Bridges spanning the blue canal at the 3 horizontal roads
+    const bridgeRailMat = new THREE.MeshStandardMaterial({ color: 0xd6d3cd, roughness: 0.7 });
+    const canalCenterX = (643 / 1024 - 0.5) * 32; // ~4.09
+    const bridgeZ = [260, 510, 764].map((px) => (px / 1024 - 0.5) * 32);
+
+    for (const bz of bridgeZ) {
+      for (const side of [-1, 1]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.26, 0.12), bridgeRailMat);
+        rail.position.set(canalCenterX, 0.14, bz + side * 0.62);
+        rail.castShadow = true;
+        this.propsGroup.add(rail);
+      }
+    }
+  }
+
+  private rebuildZoneSigns(isNight: boolean): void {
+    while (this.zoneSignsGroup.children.length > 0) {
+      this.zoneSignsGroup.remove(this.zoneSignsGroup.children[0]);
+    }
+
+    const signs: { title: string; sub: string; hex: string; pos: THREE.Vector3 }[] = [
+      {
+        title: 'Uygulamalar Merkezi',
+        sub: 'Bu Bilgisayardaki Açık Programlar',
+        hex: '#2563eb',
+        pos: new THREE.Vector3(-7.4, 0.85, -14.8),
+      },
+      {
+        title: 'Yerel Ağ Mahallesi',
+        sub: 'Modem & Wi-Fi / LAN Cihazları',
+        hex: '#16a34a',
+        pos: new THREE.Vector3(-7.4, 0.85, 15.1),
+      },
+      {
+        title: 'Depolama Bölgesi',
+        sub: 'Disk Klasörleri',
+        hex: '#b45309',
+        pos: new THREE.Vector3(10.0, 0.85, 15.1),
+      },
+    ];
+
+    for (const s of signs) {
+      const sprite = createLabelSprite(s.title, s.sub, s.hex, isNight);
+      sprite.scale.set(5.4, 1.25, 1);
+      sprite.position.copy(s.pos);
+      this.zoneSignsGroup.add(sprite);
+    }
   }
 
   public setTheme(themeId: CityTheme): void {
@@ -345,66 +357,67 @@ export class CityEngine {
     this.hemiLight.color.setHex(p.hemiSky);
     this.hemiLight.groundColor.setHex(p.hemiGround);
     this.hemiLight.intensity = p.hemiIntensity;
-    this.keyLight.color.setHex(p.keyLightColor);
-    this.keyLight.intensity = p.keyLightIntensity;
-    this.rimLight.color.setHex(p.rimLightColor);
-    this.rimLight.intensity = p.rimLightIntensity;
+    this.sunLight.color.setHex(p.sunColor);
+    this.sunLight.intensity = p.sunIntensity;
+    this.sunLight.position.set(...p.sunPos);
+    this.fillLight.color.setHex(p.fillColor);
+    this.fillLight.intensity = p.fillIntensity;
 
-    this.bloomPass.strength = p.bloomStrength;
-    this.bloomPass.radius = p.bloomRadius;
-    this.bloomPass.threshold = p.bloomThreshold;
-
-    // Refresh ground texture for theme
-    const groundTex = createGroundTexture(p);
+    // Refresh ground texture
+    const groundMap = createCityGroundTexture(p);
     const mats = this.islandTopMesh.material as THREE.MeshStandardMaterial[];
     mats[2].map?.dispose();
-    mats[2].emissiveMap?.dispose();
-    mats[2].map = groundTex.map;
-    mats[2].emissiveMap = groundTex.emissiveMap;
-    mats[2].emissiveIntensity = p.isLight ? 0.15 : 1.15;
+    mats[2].map = groundMap;
     mats[2].needsUpdate = true;
 
     for (const idx of [0, 1, 3, 4, 5]) {
-      mats[idx].color.setHex(p.islandSide);
+      mats[idx].color.setHex(p.plinthSide);
     }
-    (this.islandBaseMesh.material as THREE.MeshStandardMaterial).color.setHex(
-      p.isLight ? 0x9eb4cb : 0x0b1224,
-    );
-    (this.underGlowMesh.material as THREE.MeshBasicMaterial).opacity = p.isLight ? 0.05 : 0.22;
-    (this.particles.material as THREE.PointsMaterial).opacity = p.isLight ? 0.12 : 0.48;
+    (this.islandPlinthMesh.material as THREE.MeshStandardMaterial).color.setHex(p.plinthSide);
+    (this.islandSoilMesh.material as THREE.MeshStandardMaterial).color.setHex(p.plinthSoil);
 
-    // Rebuild buildings to apply light/dark facade textures if snapshot exists
+    this.rebuildZoneSigns(p.isNight);
+    this.trafficSystem.rebuildTheme(p.isNight);
+
     if (this.lastSnapshot) {
       this.clearAllBuildings();
       this.updateSnapshot(this.lastSnapshot);
     }
   }
 
+  public setShowLabels(show: boolean): void {
+    this.showLabels = show;
+    for (const b of this.buildings.values()) {
+      b.labelSprite.visible = show;
+    }
+  }
+
   public setAutoRotate(enabled: boolean): void {
-    this.autoRotate = enabled;
     this.controls.autoRotate = enabled;
   }
 
   public resetCamera(): void {
-    this.cameraPosGoal = new THREE.Vector3(29, 25, 29);
-    this.cameraTargetGoal = new THREE.Vector3(0, 2.2, 0);
+    this.cameraPosGoal = new THREE.Vector3(30, 27, 32);
+    this.cameraTargetGoal = new THREE.Vector3(-0.5, 1.8, 0.5);
   }
 
   public focusBuilding(buildingId: string): void {
     const b = this.buildings.get(buildingId);
     if (!b) return;
     this.selectedId = buildingId;
-    const focusY = Math.min(8, b.currentHeight * 0.6 + 1.2);
+    this.trafficSystem.setFocus(buildingId);
+    const focusY = Math.min(6.5, b.currentHeight * 0.55 + 1.0);
     this.cameraTargetGoal = new THREE.Vector3(b.position.x, focusY, b.position.z);
     this.cameraPosGoal = new THREE.Vector3(
       b.position.x + 13.5,
       focusY + 11.5,
-      b.position.z + 13.5,
+      b.position.z + 14.0,
     );
   }
 
   public setSelected(buildingId: string | null): void {
     this.selectedId = buildingId;
+    this.trafficSystem.setFocus(buildingId);
   }
 
   private clearAllBuildings(): void {
@@ -416,76 +429,116 @@ export class CityEngine {
 
   public updateSnapshot(snapshot: CitySnapshot): void {
     this.lastSnapshot = snapshot;
-    const isLight = CITY_THEMES[this.currentTheme].isLight;
+    const isNight = CITY_THEMES[this.currentTheme].isNight;
     const activeIds = new Set<string>();
 
-    // 1. Sync Network App Buildings
-    snapshot.apps.slice(0, NETWORK_SLOTS.length).forEach((app, idx) => {
+    // 1. Sync Apps District (Active internet programs on this PC)
+    snapshot.apps.slice(0, APP_SLOTS.length).forEach((app, idx) => {
       activeIds.add(app.id);
-      const [x, z] = NETWORK_SLOTS[idx];
+      const [x, z] = APP_SLOTS[idx];
       const targetHeight = Math.min(
-        10.5,
-        Math.max(1.5, 1.55 + Math.log2(app.connectionCount + 1) * 1.35 + Math.log10(app.estimatedTrafficKbps + 2) * 1.05),
+        8.6,
+        Math.max(1.4, 1.5 + Math.log2(app.connectionCount + 1) * 1.15),
       );
-      const activity = Math.min(1, 0.25 + app.estimatedTrafficKbps / 1800);
+      const labelSub = `${app.connectionCount} bağl.${app.connectedServices[0] ? ` · ${app.connectedServices[0]}` : ''}`;
 
       let b = this.buildings.get(app.id);
       if (!b) {
-        const footprint = 1.65 + (hashString(app.id) % 5) * 0.14;
         b = createCityBuilding({
           id: app.id,
-          district: 'network',
+          district: 'apps',
           category: app.category,
+          labelTitle: app.displayName,
+          labelSub,
           position: new THREE.Vector3(x, 0, z),
-          footprint,
-          initialHeight: 0.35,
+          footprint: 1.6 + (hashString(app.id) % 3) * 0.16,
+          initialHeight: 0.4,
           variant: hashString(app.id) % 6,
-          isLightTheme: isLight,
+          isNight,
         });
+        b.labelSprite.visible = this.showLabels;
         this.buildings.set(app.id, b);
         this.buildingsGroup.add(b.group);
       }
 
       b.targetHeight = targetHeight;
       b.hasAlert = app.hasAlert;
-      b.activity = activity;
       b.alarmGroup.visible = app.hasAlert;
-      if (!app.hasAlert) {
-        b.alarmLight.intensity = 0;
-      }
     });
 
-    // 2. Sync Storage Skyscrapers
-    const maxFolderSize = Math.max(...snapshot.folders.map((f) => f.sizeBytes), 1024 * 1024);
+    // 2. Sync LAN Devices (Router at center roundabout + real Wi-Fi/LAN devices around it)
+    let lanSlotIdx = 0;
+    for (const dev of snapshot.lanDevices) {
+      let coords: [number, number];
+      if (dev.isGateway) {
+        coords = ROUTER_SLOT;
+      } else {
+        if (lanSlotIdx >= LAN_SLOTS.length) continue;
+        coords = LAN_SLOTS[lanSlotIdx++];
+      }
+
+      activeIds.add(dev.id);
+      const [x, z] = coords;
+      const targetHeight = dev.isGateway ? 3.8 : dev.isSelf ? 2.5 : 1.55 + (hashString(dev.id) % 3) * 0.35;
+      const cat = dev.isGateway ? 'router' : 'lan-device';
+      const labelTitle = dev.isGateway ? 'Modem / Ağ Geçidi' : dev.displayName;
+      const labelSub = dev.ip;
+
+      let b = this.buildings.get(dev.id);
+      if (!b) {
+        b = createCityBuilding({
+          id: dev.id,
+          district: 'lan',
+          category: cat,
+          labelTitle,
+          labelSub,
+          position: new THREE.Vector3(x, 0, z),
+          footprint: dev.isGateway ? 1.85 : dev.isSelf ? 1.75 : 1.45,
+          initialHeight: 0.35,
+          variant: hashString(dev.id) % 6,
+          isNight,
+          isSelfPc: dev.isSelf,
+        });
+        b.labelSprite.visible = this.showLabels;
+        this.buildings.set(dev.id, b);
+        this.buildingsGroup.add(b.group);
+      }
+
+      b.targetHeight = targetHeight;
+    }
+
+    // 3. Sync Storage Warehouses (Real Disk Folders)
+    const maxFolder = Math.max(...snapshot.folders.map((f) => f.sizeBytes), 1024 * 1024);
     snapshot.folders.slice(0, STORAGE_SLOTS.length).forEach((folder, idx) => {
       activeIds.add(folder.id);
       const [x, z] = STORAGE_SLOTS[idx];
-      const ratio = Math.pow(folder.sizeBytes / maxFolderSize, 0.42);
-      const targetHeight = Math.min(12.8, Math.max(1.8, 1.8 + ratio * 10.6));
+      const ratio = Math.pow(folder.sizeBytes / maxFolder, 0.44);
+      const targetHeight = Math.min(9.5, Math.max(1.4, 1.4 + ratio * 7.8));
+      const labelSub = formatBytes(folder.sizeBytes);
 
       let b = this.buildings.get(folder.id);
       if (!b) {
-        const footprint = 2.05 + ratio * 0.7;
         b = createCityBuilding({
           id: folder.id,
           district: 'storage',
           category: 'storage',
+          labelTitle: folder.name,
+          labelSub,
           position: new THREE.Vector3(x, 0, z),
-          footprint,
-          initialHeight: 0.4,
+          footprint: 1.9 + ratio * 0.55,
+          initialHeight: 0.35,
           variant: hashString(folder.id) % 6,
-          isLightTheme: isLight,
+          isNight,
         });
+        b.labelSprite.visible = this.showLabels;
         this.buildings.set(folder.id, b);
         this.buildingsGroup.add(b.group);
       }
 
       b.targetHeight = targetHeight;
-      b.hasAlert = false;
-      b.activity = folder.isScanning ? 0.95 : 0.4 + ratio * 0.5;
     });
 
-    // Remove buildings no longer present
+    // Remove obsolete buildings
     for (const [id, b] of this.buildings.entries()) {
       if (!activeIds.has(id)) {
         this.buildingsGroup.remove(b.group);
@@ -493,11 +546,16 @@ export class CityEngine {
       }
     }
 
-    // Update anchor heights & sync sky traffic routes
+    // Refresh anchor heights & rebuild connection topology
     for (const b of this.buildings.values()) {
-      b.anchorWorld.set(b.position.x, 0.36 + b.targetHeight + 1.0, b.position.z);
+      b.anchorWorld.set(b.position.x, 0.24 + b.targetHeight + 0.55, b.position.z);
     }
-    this.trafficSystem.syncRoutes(snapshot.apps, this.buildings, isLight);
+
+    this.trafficSystem.syncTopology({
+      apps: snapshot.apps,
+      lanDevices: snapshot.lanDevices,
+      buildings: this.buildings,
+    });
   }
 
   private bindEvents(): void {
@@ -515,7 +573,6 @@ export class CityEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
-    this.composer.setSize(w, h);
   };
 
   private handlePointerMove = (e: PointerEvent): void => {
@@ -524,9 +581,7 @@ export class CityEngine {
     this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
     this.pointerClient = { x: e.clientX, y: e.clientY };
 
-    if (
-      Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y) > 5
-    ) {
+    if (Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y) > 5) {
       this.isDragging = true;
     }
 
@@ -536,7 +591,6 @@ export class CityEngine {
   private handlePointerDown = (e: PointerEvent): void => {
     this.isDragging = false;
     this.pointerDownPos = { x: e.clientX, y: e.clientY };
-    // Cancel camera tween if user manually interacts
     this.cameraPosGoal = null;
     this.cameraTargetGoal = null;
   };
@@ -546,9 +600,11 @@ export class CityEngine {
     const hit = this.raycastBuilding();
     if (hit) {
       this.selectedId = hit.buildingId;
+      this.trafficSystem.setFocus(hit.buildingId);
       this.callbacks.onSelect(hit.buildingId, hit.district);
     } else {
       this.selectedId = null;
+      this.trafficSystem.setFocus(null);
       this.callbacks.onSelect(null, null);
     }
   };
@@ -556,6 +612,9 @@ export class CityEngine {
   private handlePointerLeave = (): void => {
     this.hoveredId = null;
     this.hoverRing.visible = false;
+    if (!this.selectedId) {
+      this.trafficSystem.setFocus(null);
+    }
     this.callbacks.onHover(null);
   };
 
@@ -582,18 +641,22 @@ export class CityEngine {
     if (hit) {
       this.hoveredId = hit.buildingId;
       this.renderer.domElement.style.cursor = 'pointer';
+      if (!this.selectedId) {
+        this.trafficSystem.setFocus(hit.buildingId);
+      }
       this.callbacks.onHover({
         buildingId: hit.buildingId,
         district: hit.district,
         screenX: this.pointerClient.x,
         screenY: this.pointerClient.y,
       });
-    } else {
-      if (this.hoveredId !== null) {
-        this.hoveredId = null;
-        this.renderer.domElement.style.cursor = 'grab';
-        this.callbacks.onHover(null);
+    } else if (this.hoveredId !== null) {
+      this.hoveredId = null;
+      this.renderer.domElement.style.cursor = 'grab';
+      if (!this.selectedId) {
+        this.trafficSystem.setFocus(null);
       }
+      this.callbacks.onHover(null);
     }
   }
 
@@ -601,9 +664,7 @@ export class CityEngine {
     this.rafId = requestAnimationFrame(this.animate);
     const dt = Math.min(0.05, this.clock.getDelta());
     const elapsed = this.clock.elapsedTime;
-    const isLight = CITY_THEMES[this.currentTheme].isLight;
 
-    // Smooth camera focus tween
     if (this.cameraPosGoal && this.cameraTargetGoal) {
       this.camera.position.lerp(this.cameraPosGoal, 1 - Math.exp(-5 * dt));
       this.controls.target.lerp(this.cameraTargetGoal, 1 - Math.exp(-5 * dt));
@@ -618,71 +679,43 @@ export class CityEngine {
 
     this.controls.update();
 
-    // Animate buildings smoothly
     for (const b of this.buildings.values()) {
-      b.currentHeight += (b.targetHeight - b.currentHeight) * (1 - Math.exp(-4.5 * dt));
+      b.currentHeight += (b.targetHeight - b.currentHeight) * (1 - Math.exp(-5 * dt));
       b.towerPivot.scale.y = Math.max(0.2, b.currentHeight);
-      b.rooftopGroup.position.y = 0.36 + b.currentHeight;
-      b.anchorWorld.set(b.position.x, 0.36 + b.currentHeight + 1.0, b.position.z);
+      b.rooftopGroup.position.y = 0.24 + b.currentHeight;
+      b.anchorWorld.set(b.position.x, 0.24 + b.currentHeight + 0.55, b.position.z);
 
-      // Living rooftop halo ring
-      const pulse = 1 + Math.sin(elapsed * (2.2 + b.activity * 2.5) + b.position.x) * 0.08;
-      b.haloRing.scale.set(pulse, pulse, 1);
-      b.haloRing.rotation.z = elapsed * 0.4;
-
-      // Subtle living window shimmer
-      if (!isLight) {
-        b.towerMat.emissiveIntensity =
-          1.0 + b.activity * 0.45 + Math.sin(elapsed * 2.0 + b.position.z) * 0.08;
-      }
-
-      // Red Siren Alarm animation!
       if (b.hasAlert) {
-        b.alarmBeamGroup.rotation.y = elapsed * 5.2;
-        const sirenFlash = 0.5 + 0.5 * Math.sin(elapsed * 12);
-        b.alarmDomeMat.emissiveIntensity = 1.8 + sirenFlash * 3.2;
-        b.alarmLight.intensity = 3.5 + sirenFlash * 6.5;
-
-        const waveCycle = (elapsed * 1.15) % 1;
-        const scale = 1 + waveCycle * 4.2;
-        b.alarmWave.scale.set(scale, scale, 1);
-        b.alarmWaveMat.opacity = (1 - waveCycle) * 0.85;
-
-        b.trimMat.emissive.setHex(sirenFlash > 0.5 ? 0xff2a4b : 0xff758f);
-        b.trimMat.emissiveIntensity = 2.4;
+        const pulse = (elapsed * 1.1) % 1;
+        const s = 1 + pulse * 3.0;
+        b.alarmRing.scale.set(s, s, 1);
+        b.alarmRingMat.opacity = (1 - pulse) * 0.7;
+        b.alarmBeaconMat.emissiveIntensity = 0.6 + 0.8 * Math.abs(Math.sin(elapsed * 5));
       }
     }
 
-    // Update selection & hover indicator rings
     const sel = this.selectedId ? this.buildings.get(this.selectedId) : null;
     if (sel) {
       this.selectionRing.visible = true;
-      this.selectionRing.position.set(sel.position.x, 0.08, sel.position.z);
-      const s = (sel.baseFootprint * 0.78) * (1 + Math.sin(elapsed * 4) * 0.04);
+      this.selectionRing.position.set(sel.position.x, 0.05, sel.position.z);
+      const s = sel.baseFootprint * 0.78;
       this.selectionRing.scale.set(s, s, 1);
     } else {
       this.selectionRing.visible = false;
     }
 
-    const hov = this.hoveredId && this.hoveredId !== this.selectedId
-      ? this.buildings.get(this.hoveredId)
-      : null;
+    const hov = this.hoveredId && this.hoveredId !== this.selectedId ? this.buildings.get(this.hoveredId) : null;
     if (hov) {
       this.hoverRing.visible = true;
-      this.hoverRing.position.set(hov.position.x, 0.07, hov.position.z);
+      this.hoverRing.position.set(hov.position.x, 0.04, hov.position.z);
       const s = hov.baseFootprint * 0.76;
       this.hoverRing.scale.set(s, s, 1);
     } else {
       this.hoverRing.visible = false;
     }
 
-    // Drift ambient dust particles gently
-    this.particles.rotation.y = elapsed * 0.025;
-
-    // Update sky traffic & street lights
     this.trafficSystem.update(dt, elapsed);
-
-    this.composer.render();
+    this.renderer.render(this.scene, this.camera);
   };
 
   public dispose(): void {
@@ -694,7 +727,6 @@ export class CityEngine {
     dom.removeEventListener('pointerup', this.handlePointerUp);
     dom.removeEventListener('pointerleave', this.handlePointerLeave);
     this.controls.dispose();
-    this.composer.dispose();
     this.renderer.dispose();
     if (dom.parentElement === this.container) {
       this.container.removeChild(dom);

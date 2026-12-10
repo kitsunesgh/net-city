@@ -7,6 +7,7 @@ import cors from 'cors';
 import { WebSocketServer, WebSocket } from 'ws';
 import { NetworkCollector } from './networkCollector.ts';
 import { DiskScanner } from './diskScanner.ts';
+import { LanScanner } from './lanScanner.ts';
 import type { CitySnapshot, NetworkAppNode } from '../shared/types.ts';
 
 const PORT = Number(process.env.PORT || 3456);
@@ -16,11 +17,13 @@ app.use(express.json());
 
 const networkCollector = new NetworkCollector();
 const diskScanner = new DiskScanner(os.homedir());
+const lanScanner = new LanScanner();
 
 let latestApps: NetworkAppNode[] = [];
 
 function buildSnapshot(): CitySnapshot {
   const disk = diskScanner.getState();
+  const lan = lanScanner.getState();
   const throughput = networkCollector.getThroughput();
   const totalConnections = latestApps.reduce((sum, a) => sum + a.connectionCount, 0);
   const externalConnections = latestApps.reduce((sum, a) => sum + a.externalCount, 0);
@@ -28,8 +31,9 @@ function buildSnapshot(): CitySnapshot {
 
   return {
     timestamp: Date.now(),
-    mode: 'live',
     hostname: os.hostname(),
+    localIp: lan.localIp,
+    gatewayIp: lan.gatewayIp,
     platform: `${os.platform()} ${os.release()}`,
     rxBytesPerSec: throughput.rxBytesPerSec,
     txBytesPerSec: throughput.txBytesPerSec,
@@ -40,6 +44,7 @@ function buildSnapshot(): CitySnapshot {
     isDiskScanning: disk.isDiskScanning,
     drive: disk.drive,
     apps: latestApps,
+    lanDevices: lan.devices,
     folders: disk.folders,
     events: networkCollector.getEvents(),
   };
@@ -60,17 +65,6 @@ app.post('/api/trust', (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/trigger-alert', (_req, res) => {
-  const target = latestApps.find((a) => !a.hasAlert) || latestApps[0];
-  if (target) {
-    networkCollector.triggerManualAlert(target.id, target.displayName);
-    target.hasAlert = true;
-    target.alertReason = 'Test amaçlı bilinmeyen dış sunucu bağlantısı simüle edildi (Port 4444)';
-  }
-  broadcastSnapshot();
-  res.json({ ok: true, targetId: target?.id });
-});
-
 app.post('/api/scan-path', async (req, res) => {
   const nextPath = String(req.body?.path || '').trim();
   if (!nextPath) {
@@ -86,7 +80,12 @@ app.post('/api/scan-path', async (req, res) => {
   res.json({ ok: true });
 });
 
-// Serve built production frontend if dist exists
+app.post('/api/rescan-lan', async (_req, res) => {
+  await lanScanner.scan();
+  broadcastSnapshot();
+  res.json({ ok: true });
+});
+
 const distDir = path.resolve(process.cwd(), 'dist');
 if (fs.existsSync(distDir)) {
   app.use(express.static(distDir));
@@ -113,21 +112,21 @@ wss.on('connection', (ws) => {
 
 async function startPolling(): Promise<void> {
   void diskScanner.startScan();
-  // Initial immediate network poll
-  latestApps = await networkCollector.poll();
+  await Promise.all([lanScanner.scan(), networkCollector.poll().then((a) => (latestApps = a))]);
   broadcastSnapshot();
 
   setInterval(async () => {
     try {
-      latestApps = await networkCollector.poll();
+      const [apps] = await Promise.all([networkCollector.poll(), lanScanner.scan()]);
+      latestApps = apps;
       broadcastSnapshot();
     } catch {
-      // keep server resilient
+      // stay resilient
     }
-  }, 2200);
+  }, 2500);
 }
 
 server.listen(PORT, () => {
-  console.log(`[NetCity] Canlı telemetri sunucusu http://localhost:${PORT} adresinde hazır.`);
+  console.log(`[NetCity] Canlı ağ & cihaz sunucusu http://localhost:${PORT} adresinde hazır.`);
   void startPolling();
 });

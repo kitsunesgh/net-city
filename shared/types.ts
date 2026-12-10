@@ -4,12 +4,14 @@ export type BuildingCategory =
   | 'media'
   | 'system'
   | 'security'
-  | 'unknown'
+  | 'other'
+  | 'router'
+  | 'lan-device'
   | 'storage';
 
-export type DistrictType = 'network' | 'storage';
+export type DistrictType = 'apps' | 'lan' | 'storage';
 
-export type GatewayType = 'cloud' | 'web' | 'dns' | 'unknown';
+export type ExternalHubId = 'web' | 'cloud' | 'gaming' | 'dns';
 
 export interface RemoteEndpoint {
   ip: string;
@@ -18,7 +20,8 @@ export interface RemoteEndpoint {
   state: string;
   isExternal: boolean;
   isNew: boolean;
-  gateway: GatewayType;
+  serviceName: string; // e.g. "Google / YouTube", "Cloudflare", "Riot Games", "Yerel Ağ"
+  hub: ExternalHubId;
   firstSeen: number;
 }
 
@@ -32,10 +35,26 @@ export interface NetworkAppNode {
   externalCount: number;
   estimatedTrafficKbps: number;
   endpoints: RemoteEndpoint[];
+  connectedServices: string[];
   hasAlert: boolean;
   alertReason?: string;
   trusted: boolean;
   lastActive: number;
+}
+
+export interface LanDeviceNode {
+  id: string;
+  ip: string;
+  mac: string;
+  hostname?: string;
+  vendor: string;
+  deviceKind: 'router' | 'this-pc' | 'phone' | 'computer' | 'iot' | 'device';
+  displayName: string;
+  interfaceIp: string;
+  isGateway: boolean;
+  isSelf: boolean;
+  isStatic: boolean;
+  connectedToGateway: boolean;
 }
 
 export interface StorageFolderNode {
@@ -59,7 +78,7 @@ export interface DriveInfo {
 export interface CityEvent {
   id: string;
   timestamp: number;
-  severity: 'info' | 'traffic' | 'warning' | 'alert';
+  severity: 'info' | 'warning' | 'alert';
   title: string;
   detail: string;
   buildingId?: string;
@@ -67,8 +86,9 @@ export interface CityEvent {
 
 export interface CitySnapshot {
   timestamp: number;
-  mode: 'live' | 'demo';
   hostname: string;
+  localIp: string;
+  gatewayIp: string;
   platform: string;
   rxBytesPerSec: number;
   txBytesPerSec: number;
@@ -79,15 +99,9 @@ export interface CitySnapshot {
   isDiskScanning: boolean;
   drive: DriveInfo;
   apps: NetworkAppNode[];
+  lanDevices: LanDeviceNode[];
   folders: StorageFolderNode[];
   events: CityEvent[];
 }
 
-export type CityTheme = 'cyber-night' | 'synth-dusk' | 'arctic-minimal';
-
-export interface SelectedBuilding {
-  id: string;
-  district: DistrictType;
-  app?: NetworkAppNode;
-  folder?: StorageFolderNode;
-}
+export type CityTheme = 'daylight' | 'golden-hour' | 'evening';
