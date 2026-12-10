@@ -251,85 +251,85 @@ export default function App() {
       {/* Fullscreen Three.js WebGL City */}
       <div ref={canvasRef} className="canvas-host" />
 
-      {/* TOP HUD */}
-      <header className="hud-top">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <div className="glass-panel brand-card">
-            <div className="brand-icon">
-              <Building2 size={20} />
-            </div>
-            <div>
-              <div className="brand-title">
-                NetCity
-                <span
-                  className={`live-dot ${activeSnapshot.mode === 'live' && wsConnected ? 'online' : 'demo'}`}
-                />
-              </div>
-              <div className="brand-sub">
-                {activeSnapshot.mode === 'live' && wsConnected
-                  ? `Canlı İzleme · ${activeSnapshot.hostname}`
-                  : 'İnteraktif Simülasyon Modu'}
-              </div>
-            </div>
+      {/* TOP LEFT: Brand + Controls */}
+      <header className="hud-top-left">
+        <div className="glass-panel brand-card">
+          <div className="brand-icon">
+            <Building2 size={20} />
           </div>
-
-          <div className="glass-panel controls-bar">
-            <div className="seg-group">
-              <button
-                className={`hud-btn ${mode === 'live' ? 'active' : ''}`}
-                onClick={() => setMode('live')}
-                title="Bilgisayarının gerçek ağ ve disk verisini göster"
-              >
-                <Radio size={13} />
-                Canlı Sistem
-              </button>
-              <button
-                className={`hud-btn ${mode === 'demo' ? 'active' : ''}`}
-                onClick={() => setMode('demo')}
-                title="Zengin simülasyon trafiğini izle"
-              >
-                <Sparkles size={13} />
-                Demo
-              </button>
+          <div>
+            <div className="brand-title">
+              NetCity
+              <span
+                className={`live-dot ${activeSnapshot.mode === 'live' && wsConnected ? 'online' : 'demo'}`}
+              />
             </div>
-
-            <button className="hud-btn" onClick={cycleTheme} title="Şehir temasını değiştir">
-              <SunMoon size={14} />
-              {CITY_THEMES[theme].label}
-            </button>
-
-            <button
-              className={`hud-btn ${autoRotate ? 'active' : ''}`}
-              onClick={() => setAutoRotate((v) => !v)}
-              title="Kamerayı yavaşça şehir etrafında döndür"
-            >
-              <Compass size={14} />
-              Tur
-            </button>
-
-            <button
-              className="hud-btn"
-              onClick={() => engineRef.current?.resetCamera()}
-              title="Kamerayı başlangıç açısına sıfırla"
-            >
-              <RotateCcw size={14} />
-            </button>
-
-            <button
-              className="hud-btn danger"
-              onClick={handleTriggerAlert}
-              title="Bir binada şüpheli dış bağlantı alarmını test et"
-            >
-              <ShieldAlert size={14} />
-              Alarm Testi
-            </button>
+            <div className="brand-sub">
+              {activeSnapshot.mode === 'live' && wsConnected
+                ? `Canlı İzleme · ${activeSnapshot.hostname}`
+                : 'İnteraktif Simülasyon Modu'}
+            </div>
           </div>
         </div>
 
-        {/* Live Telemetry Strip */}
+        <div className="glass-panel controls-bar">
+          <div className="seg-group">
+            <button
+              className={`hud-btn ${mode === 'live' ? 'active' : ''}`}
+              onClick={() => setMode('live')}
+              title="Bilgisayarının gerçek ağ ve disk verisini göster"
+            >
+              <Radio size={13} />
+              Canlı
+            </button>
+            <button
+              className={`hud-btn ${mode === 'demo' ? 'active' : ''}`}
+              onClick={() => setMode('demo')}
+              title="Zengin simülasyon trafiğini izle"
+            >
+              <Sparkles size={13} />
+              Demo
+            </button>
+          </div>
+
+          <button className="hud-btn" onClick={cycleTheme} title="Şehir temasını değiştir">
+            <SunMoon size={14} />
+            {CITY_THEMES[theme].label}
+          </button>
+
+          <button
+            className={`hud-btn ${autoRotate ? 'active' : ''}`}
+            onClick={() => setAutoRotate((v) => !v)}
+            title="Kamerayı yavaşça şehir etrafında döndür"
+          >
+            <Compass size={14} />
+            Tur
+          </button>
+
+          <button
+            className="hud-btn"
+            onClick={() => engineRef.current?.resetCamera()}
+            title="Kamerayı başlangıç açısına sıfırla"
+          >
+            <RotateCcw size={14} />
+          </button>
+
+          <button
+            className="hud-btn danger"
+            onClick={handleTriggerAlert}
+            title="Bir binada şüpheli dış bağlantı alarmını test et"
+          >
+            <ShieldAlert size={14} />
+            Alarm Testi
+          </button>
+        </div>
+      </header>
+
+      {/* RIGHT COLUMN: Telemetry Strip + Inspector + Disk Bar */}
+      <div className="hud-right-column">
         <div className="metrics-strip">
           <div className="glass-panel metric-pill">
-            <ArrowDown size={16} color="#22d3ee" />
+            <ArrowDown size={15} color="#22d3ee" />
             <div>
               <div className="metric-label">İndirme</div>
               <div className="metric-value">{formatSpeed(activeSnapshot.rxBytesPerSec)}</div>
@@ -337,7 +337,7 @@ export default function App() {
           </div>
 
           <div className="glass-panel metric-pill">
-            <ArrowUp size={16} color="#c084fc" />
+            <ArrowUp size={15} color="#c084fc" />
             <div>
               <div className="metric-label">Yükleme</div>
               <div className="metric-value">{formatSpeed(activeSnapshot.txBytesPerSec)}</div>
@@ -345,7 +345,7 @@ export default function App() {
           </div>
 
           <div className="glass-panel metric-pill">
-            <Globe size={16} color="#34d399" />
+            <Globe size={15} color="#34d399" />
             <div>
               <div className="metric-label">Bağlantı</div>
               <div className="metric-value">
@@ -358,7 +358,7 @@ export default function App() {
           </div>
 
           <div className="glass-panel metric-pill">
-            <HardDrive size={16} color="#f59e0b" />
+            <HardDrive size={15} color="#f59e0b" />
             <div>
               <div className="metric-label">Disk ({activeSnapshot.drive.rootPath})</div>
               <div className="metric-value">
@@ -372,7 +372,7 @@ export default function App() {
 
           {activeSnapshot.activeAlerts > 0 && (
             <div className="glass-panel metric-pill alert-pill">
-              <AlertTriangle size={16} color="#ff2a4b" />
+              <AlertTriangle size={15} color="#ff2a4b" />
               <div>
                 <div className="metric-label" style={{ color: '#fda4af' }}>
                   Aktif Alarm
@@ -384,7 +384,54 @@ export default function App() {
             </div>
           )}
         </div>
-      </header>
+
+        {selectedData && (
+          <aside className="glass-panel inspector-panel">
+            {selectedData.district === 'network' ? (
+              <NetworkInspector
+                app={selectedData.app}
+                onClose={() => {
+                  setSelected(null);
+                  engineRef.current?.setSelected(null);
+                }}
+                onFocus={() => engineRef.current?.focusBuilding(selectedData.app.id)}
+                onTrust={() => handleTrustApp(selectedData.app)}
+              />
+            ) : (
+              <StorageInspector
+                folder={selectedData.folder}
+                onClose={() => {
+                  setSelected(null);
+                  engineRef.current?.setSelected(null);
+                }}
+                onFocus={() => engineRef.current?.focusBuilding(selectedData.folder.id)}
+              />
+            )}
+          </aside>
+        )}
+
+        <form className="glass-panel disk-bar" onSubmit={handleScanPathSubmit}>
+          <FolderSearch size={15} color="#f59e0b" />
+          <input
+            className="path-input"
+            value={activeSnapshot.mode === 'demo' ? activeSnapshot.scanPath : scanInput}
+            onChange={(e) => setScanInput(e.target.value)}
+            disabled={activeSnapshot.mode === 'demo'}
+            placeholder="Taranacak klasör yolu..."
+            title="Depolama gökdelenlerinin taranacağı klasör yolu"
+          />
+          <button
+            type="submit"
+            className="hud-btn active"
+            disabled={activeSnapshot.mode === 'demo'}
+          >
+            {activeSnapshot.isDiskScanning ? 'Taranıyor…' : 'Tara'}
+          </button>
+          {scanMsg && (
+            <span style={{ fontSize: 11, color: 'var(--accent-cyan)' }}>{scanMsg}</span>
+          )}
+        </form>
+      </div>
 
       {/* BOTTOM LEFT: Live Event Stream & Category Legend */}
       <aside className="hud-bottom-left">
@@ -434,56 +481,7 @@ export default function App() {
         </div>
       </aside>
 
-      {/* BOTTOM RIGHT: Disk Scan Path Control */}
-      <div className="hud-bottom-right">
-        <form className="glass-panel disk-bar" onSubmit={handleScanPathSubmit}>
-          <FolderSearch size={15} color="#f59e0b" />
-          <input
-            className="path-input"
-            value={activeSnapshot.mode === 'demo' ? activeSnapshot.scanPath : scanInput}
-            onChange={(e) => setScanInput(e.target.value)}
-            disabled={activeSnapshot.mode === 'demo'}
-            placeholder="Taranacak klasör yolu..."
-            title="Depolama gökdelenlerinin taranacağı klasör yolu"
-          />
-          <button
-            type="submit"
-            className="hud-btn active"
-            disabled={activeSnapshot.mode === 'demo'}
-          >
-            {activeSnapshot.isDiskScanning ? 'Taranıyor…' : 'Tara'}
-          </button>
-          {scanMsg && (
-            <span style={{ fontSize: 11, color: 'var(--accent-cyan)' }}>{scanMsg}</span>
-          )}
-        </form>
-      </div>
 
-      {/* RIGHT SLIDE-OVER INSPECTOR */}
-      {selectedData && (
-        <aside className="glass-panel inspector-panel">
-          {selectedData.district === 'network' ? (
-            <NetworkInspector
-              app={selectedData.app}
-              onClose={() => {
-                setSelected(null);
-                engineRef.current?.setSelected(null);
-              }}
-              onFocus={() => engineRef.current?.focusBuilding(selectedData.app.id)}
-              onTrust={() => handleTrustApp(selectedData.app)}
-            />
-          ) : (
-            <StorageInspector
-              folder={selectedData.folder}
-              onClose={() => {
-                setSelected(null);
-                engineRef.current?.setSelected(null);
-              }}
-              onFocus={() => engineRef.current?.focusBuilding(selectedData.folder.id)}
-            />
-          )}
-        </aside>
-      )}
 
       {/* FLOATING HOVER TOOLTIP */}
       {hoverInfo && hoveredData && (
