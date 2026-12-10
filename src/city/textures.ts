@@ -370,10 +370,11 @@ export function createLabelSprite(
   const mat = new THREE.SpriteMaterial({
     map: tex,
     transparent: true,
-    depthTest: false,
+    depthTest: true,
+    depthWrite: false,
   });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(subtitle ? 3.9 : 3.5, subtitle ? 0.94 : 0.6, 1);
-  sprite.renderOrder = 20;
+  sprite.scale.set(subtitle ? 2.75 : 2.4, subtitle ? 0.66 : 0.44, 1);
+  sprite.renderOrder = 10;
   return sprite;
 }

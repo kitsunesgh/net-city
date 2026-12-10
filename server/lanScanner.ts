@@ -115,25 +115,54 @@ export class LanScanner {
     };
   }
 
-  private detectLocalNetwork(): { localIp: string; subnetPrefix: string } {
+  private detectLocalNetwork(gatewayIp?: string): { localIp: string; subnetPrefix: string } {
     const nets = os.networkInterfaces();
+    const gwPrefix =
+      gatewayIp && gatewayIp.split('.').length === 4
+        ? `${gatewayIp.split('.').slice(0, 3).join('.')}.`
+        : '';
+
     let bestIp = '127.0.0.1';
-    for (const [name, addrs] of Object.entries(nets)) {
-      if (!addrs) continue;
-      const lower = name.toLowerCase();
-      if (lower.includes('vethernet') || lower.includes('vmware') || lower.includes('virtualbox') || lower.includes('loopback')) {
-        continue;
-      }
-      for (const a of addrs) {
-        if (a.family === 'IPv4' && !a.internal && isUsableLanIp(a.address)) {
-          bestIp = a.address;
-          break;
+
+    // 1. Prefer the interface on the exact same subnet as the default gateway (avoids 192.168.137.1 hotspot/ICS)
+    if (gwPrefix) {
+      for (const addrs of Object.values(nets)) {
+        if (!addrs) continue;
+        for (const a of addrs) {
+          if (a.family === 'IPv4' && !a.internal && a.address.startsWith(gwPrefix)) {
+            bestIp = a.address;
+            break;
+          }
         }
+        if (bestIp !== '127.0.0.1') break;
       }
-      if (bestIp !== '127.0.0.1') break;
     }
 
-    // Fallback to any non-internal IPv4
+    // 2. Fallback: first physical non-virtual IPv4
+    if (bestIp === '127.0.0.1') {
+      for (const [name, addrs] of Object.entries(nets)) {
+        if (!addrs) continue;
+        const lower = name.toLowerCase();
+        if (
+          lower.includes('vethernet') ||
+          lower.includes('vmware') ||
+          lower.includes('virtualbox') ||
+          lower.includes('loopback') ||
+          lower.includes('local area connection*')
+        ) {
+          continue;
+        }
+        for (const a of addrs) {
+          if (a.family === 'IPv4' && !a.internal && isUsableLanIp(a.address)) {
+            bestIp = a.address;
+            break;
+          }
+        }
+        if (bestIp !== '127.0.0.1') break;
+      }
+    }
+
+    // 3. Last fallback
     if (bestIp === '127.0.0.1') {
       for (const addrs of Object.values(nets)) {
         if (!addrs) continue;
@@ -204,10 +233,10 @@ export class LanScanner {
     }
     this.lastScan = now;
 
-    const { localIp, subnetPrefix } = this.detectLocalNetwork();
-    this.localIp = localIp;
     const gw = await this.detectDefaultGateway();
     if (gw) this.gatewayIp = gw;
+    const { localIp, subnetPrefix } = this.detectLocalNetwork(this.gatewayIp);
+    this.localIp = localIp;
 
     const found = new Map<string, LanDeviceNode>();
 
