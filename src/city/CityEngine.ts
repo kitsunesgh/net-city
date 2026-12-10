@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { CitySnapshot, CityTheme, DistrictType } from '../../shared/types.ts';
-import { CITY_THEMES } from './themes.ts';
+import { CATEGORY_STYLES, CITY_THEMES } from './themes.ts';
 import { createCityGroundTexture, createLabelSprite } from './textures.ts';
 import { createCityBuilding, type CityBuildingInstance } from './BuildingFactory.ts';
 import { TrafficSystem } from './TrafficSystem.ts';
@@ -86,7 +86,7 @@ export class CityEngine {
   private hoverRing: THREE.Mesh;
   private selectedId: string | null = null;
   private hoveredId: string | null = null;
-  private showLabels = true;
+  private showAllLabels = false;
 
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2(-99, -99);
@@ -385,11 +385,39 @@ export class CityEngine {
     }
   }
 
-  public setShowLabels(show: boolean): void {
-    this.showLabels = show;
+  public setShowLabels(showAll: boolean): void {
+    this.showAllLabels = showAll;
+    this.refreshLabelVisibility();
+  }
+
+  private refreshLabelVisibility(): void {
     for (const b of this.buildings.values()) {
-      b.labelSprite.visible = show;
+      const isKeyLandmark = b.district === 'lan'; // Always show LAN device & Modem names!
+      const isFocused = b.id === this.selectedId || b.id === this.hoveredId;
+      b.labelSprite.visible = this.showAllLabels || isKeyLandmark || isFocused;
+      (b.labelSprite.material as THREE.SpriteMaterial).depthTest = !isFocused;
     }
+  }
+
+  private syncBuildingLabel(
+    b: CityBuildingInstance,
+    nextTitle: string,
+    nextSub: string,
+    isNight: boolean,
+  ): void {
+    if (b.labelTitle === nextTitle && b.labelSub === nextSub) return;
+    const prevY = b.labelSprite.position.y;
+    b.rooftopGroup.remove(b.labelSprite);
+    (b.labelSprite.material as THREE.SpriteMaterial).map?.dispose();
+    (b.labelSprite.material as THREE.SpriteMaterial).dispose();
+
+    const accent = CATEGORY_STYLES[b.category].accentHex;
+    const fresh = createLabelSprite(nextTitle, nextSub, accent, isNight);
+    fresh.position.y = prevY;
+    b.rooftopGroup.add(fresh);
+    b.labelSprite = fresh;
+    b.labelTitle = nextTitle;
+    b.labelSub = nextSub;
   }
 
   public setAutoRotate(enabled: boolean): void {
@@ -406,6 +434,7 @@ export class CityEngine {
     if (!b) return;
     this.selectedId = buildingId;
     this.trafficSystem.setFocus(buildingId);
+    this.refreshLabelVisibility();
     const focusY = Math.min(6.5, b.currentHeight * 0.55 + 1.0);
     this.cameraTargetGoal = new THREE.Vector3(b.position.x, focusY, b.position.z);
     this.cameraPosGoal = new THREE.Vector3(
@@ -418,6 +447,7 @@ export class CityEngine {
   public setSelected(buildingId: string | null): void {
     this.selectedId = buildingId;
     this.trafficSystem.setFocus(buildingId);
+    this.refreshLabelVisibility();
   }
 
   private clearAllBuildings(): void {
@@ -456,9 +486,10 @@ export class CityEngine {
           variant: hashString(app.id) % 6,
           isNight,
         });
-        b.labelSprite.visible = this.showLabels;
         this.buildings.set(app.id, b);
         this.buildingsGroup.add(b.group);
+      } else {
+        this.syncBuildingLabel(b, app.displayName, labelSub, isNight);
       }
 
       b.targetHeight = targetHeight;
@@ -481,8 +512,8 @@ export class CityEngine {
       const [x, z] = coords;
       const targetHeight = dev.isGateway ? 3.8 : dev.isSelf ? 2.5 : 1.55 + (hashString(dev.id) % 3) * 0.35;
       const cat = dev.isGateway ? 'router' : 'lan-device';
-      const labelTitle = dev.isGateway ? 'Modem / Ağ Geçidi' : dev.displayName;
-      const labelSub = dev.ip;
+      const labelTitle = dev.displayName;
+      const labelSub = dev.latencyMs !== null ? `${dev.ip} · ${dev.latencyMs}ms` : dev.ip;
 
       let b = this.buildings.get(dev.id);
       if (!b) {
@@ -499,9 +530,10 @@ export class CityEngine {
           isNight,
           isSelfPc: dev.isSelf,
         });
-        b.labelSprite.visible = this.showLabels;
         this.buildings.set(dev.id, b);
         this.buildingsGroup.add(b.group);
+      } else {
+        this.syncBuildingLabel(b, labelTitle, labelSub, isNight);
       }
 
       b.targetHeight = targetHeight;
@@ -530,9 +562,10 @@ export class CityEngine {
           variant: hashString(folder.id) % 6,
           isNight,
         });
-        b.labelSprite.visible = this.showLabels;
         this.buildings.set(folder.id, b);
         this.buildingsGroup.add(b.group);
+      } else {
+        this.syncBuildingLabel(b, folder.name, labelSub, isNight);
       }
 
       b.targetHeight = targetHeight;
@@ -556,6 +589,7 @@ export class CityEngine {
       lanDevices: snapshot.lanDevices,
       buildings: this.buildings,
     });
+    this.refreshLabelVisibility();
   }
 
   private bindEvents(): void {
@@ -601,10 +635,12 @@ export class CityEngine {
     if (hit) {
       this.selectedId = hit.buildingId;
       this.trafficSystem.setFocus(hit.buildingId);
+      this.refreshLabelVisibility();
       this.callbacks.onSelect(hit.buildingId, hit.district);
     } else {
       this.selectedId = null;
       this.trafficSystem.setFocus(null);
+      this.refreshLabelVisibility();
       this.callbacks.onSelect(null, null);
     }
   };
@@ -615,6 +651,7 @@ export class CityEngine {
     if (!this.selectedId) {
       this.trafficSystem.setFocus(null);
     }
+    this.refreshLabelVisibility();
     this.callbacks.onHover(null);
   };
 
@@ -644,6 +681,7 @@ export class CityEngine {
       if (!this.selectedId) {
         this.trafficSystem.setFocus(hit.buildingId);
       }
+      this.refreshLabelVisibility();
       this.callbacks.onHover({
         buildingId: hit.buildingId,
         district: hit.district,
@@ -656,6 +694,7 @@ export class CityEngine {
       if (!this.selectedId) {
         this.trafficSystem.setFocus(null);
       }
+      this.refreshLabelVisibility();
       this.callbacks.onHover(null);
     }
   }

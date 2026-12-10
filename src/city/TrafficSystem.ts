@@ -227,14 +227,17 @@ export class TrafficSystem {
       const isRelated =
         !focus || link.sourceId === focus || link.targetId === focus;
 
-      link.lineMat.opacity = focus
-        ? isRelated
-          ? 0.92
-          : 0.08
-        : link.baseOpacity;
+      if (focus) {
+        link.line.visible = isRelated;
+        link.lineMat.opacity = isRelated ? 0.88 : 0.04;
+      } else {
+        // Default calm view: hide noisy secondary arcs unless hovered/selected
+        link.line.visible = link.baseOpacity > 0.05;
+        link.lineMat.opacity = link.baseOpacity;
+      }
 
       for (const p of link.packets) {
-        p.mesh.visible = isRelated;
+        p.mesh.visible = focus ? isRelated : link.baseOpacity > 0.14;
       }
     }
   }
@@ -332,12 +335,14 @@ export class TrafficSystem {
     }
 
     // 2. Active Apps -> Modem / Router AND Apps -> External Service Hubs
+    // Keep default scene super calm: only top 3 active apps show subtle arcs by default;
+    // clicking or hovering ANY app immediately reveals its full connection chain!
     const usedHubs = new Set<ExternalHubId>();
-    for (const app of apps) {
+    apps.forEach((app, idx) => {
       const appBuilding = buildings.get(app.id);
-      if (!appBuilding) continue;
+      if (!appBuilding) return;
 
-      // Connect top active apps to their actual destination hub(s)
+      const isTopApp = idx < 3 || app.hasAlert;
       const hubsForApp = new Set<ExternalHubId>();
       for (const ep of app.endpoints) {
         hubsForApp.add(ep.hub);
@@ -351,11 +356,11 @@ export class TrafficSystem {
           routerBuilding.id,
           appBuilding.anchorWorld.clone(),
           routerBuilding.anchorWorld.clone(),
-          1.8,
-          app.hasAlert ? 0xdc2626 : 0x475569,
-          this.isNight ? 0.34 : 0.28,
+          1.5,
+          app.hasAlert ? 0xdc2626 : 0x64748b,
+          isTopApp ? 0.22 : 0.0,
           1,
-          0.24,
+          0.22,
         );
       }
 
@@ -363,22 +368,22 @@ export class TrafficSystem {
         const hub = this.hubs.get(hubId);
         if (!hub) continue;
         const color = app.hasAlert ? 0xdc2626 : hub.color;
-        const speed = Math.min(0.42, 0.16 + Math.log10(app.estimatedTrafficKbps + 3) * 0.08);
+        const speed = Math.min(0.36, 0.15 + Math.log10(app.estimatedTrafficKbps + 3) * 0.06);
         addLink(
           app.id,
           `hub-${hubId}`,
           appBuilding.anchorWorld.clone(),
           hub.position.clone(),
-          2.2,
+          2.0,
           color,
-          this.isNight ? 0.36 : 0.28,
-          app.hasAlert ? 2 : 1,
+          isTopApp ? 0.22 : 0.0,
+          1,
           speed,
         );
       }
-    }
+    });
 
-    // 3. Modem / Router -> Active External Hubs (shows the gateway carries traffic out to internet!)
+    // 3. Modem / Router -> Active External Hubs (calm backbone lines)
     if (routerBuilding) {
       for (const hubId of usedHubs) {
         const hub = this.hubs.get(hubId);
@@ -388,11 +393,11 @@ export class TrafficSystem {
           `hub-${hubId}`,
           routerBuilding.anchorWorld.clone(),
           hub.position.clone(),
-          2.8,
+          2.5,
           hub.color,
-          this.isNight ? 0.44 : 0.35,
-          2,
           0.26,
+          1,
+          0.22,
         );
       }
     }

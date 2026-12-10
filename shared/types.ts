@@ -20,7 +20,7 @@ export interface RemoteEndpoint {
   state: string;
   isExternal: boolean;
   isNew: boolean;
-  serviceName: string; // e.g. "Google / YouTube", "Cloudflare", "Riot Games", "Yerel Ağ"
+  serviceName: string;
   hub: ExternalHubId;
   firstSeen: number;
 }
@@ -42,18 +42,32 @@ export interface NetworkAppNode {
   lastActive: number;
 }
 
+export interface LanServiceInfo {
+  port: number;
+  name: string;
+  description: string;
+}
+
 export interface LanDeviceNode {
   id: string;
   ip: string;
   mac: string;
   hostname?: string;
+  customName?: string;
   vendor: string;
-  deviceKind: 'router' | 'this-pc' | 'phone' | 'computer' | 'iot' | 'device';
+  deviceKind: 'router' | 'this-pc' | 'phone' | 'computer' | 'tv' | 'printer' | 'iot' | 'device';
   displayName: string;
   interfaceIp: string;
   isGateway: boolean;
   isSelf: boolean;
-  isStatic: boolean;
+  isOnline: boolean;
+  latencyMs: number | null;
+  openServices: LanServiceInfo[];
+  upnpInfo?: string;
+  httpTitle?: string;
+  activitySummary: string;
+  directAppsFromThisPc: string[];
+  lastSeen: number;
   connectedToGateway: boolean;
 }
 
@@ -97,6 +111,7 @@ export interface CitySnapshot {
   activeAlerts: number;
   scanPath: string;
   isDiskScanning: boolean;
+  isLanProbing: boolean;
   drive: DriveInfo;
   apps: NetworkAppNode[];
   lanDevices: LanDeviceNode[];

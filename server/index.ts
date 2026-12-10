@@ -42,6 +42,7 @@ function buildSnapshot(): CitySnapshot {
     activeAlerts,
     scanPath: disk.scanPath,
     isDiskScanning: disk.isDiskScanning,
+    isLanProbing: lan.isLanProbing,
     drive: disk.drive,
     apps: latestApps,
     lanDevices: lan.devices,
@@ -81,7 +82,20 @@ app.post('/api/scan-path', async (req, res) => {
 });
 
 app.post('/api/rescan-lan', async (_req, res) => {
-  await lanScanner.scan();
+  await lanScanner.scan(true);
+  lanScanner.attachDirectPcApps(latestApps);
+  broadcastSnapshot();
+  res.json({ ok: true });
+});
+
+app.post('/api/device-alias', async (req, res) => {
+  const key = String(req.body?.key || '').trim();
+  const name = String(req.body?.name || '').trim();
+  if (!key) {
+    res.status(400).json({ error: 'Cihaz anahtarı gerekli' });
+    return;
+  }
+  await lanScanner.setDeviceAlias(key, name);
   broadcastSnapshot();
   res.json({ ok: true });
 });
@@ -112,13 +126,15 @@ wss.on('connection', (ws) => {
 
 async function startPolling(): Promise<void> {
   void diskScanner.startScan();
-  await Promise.all([lanScanner.scan(), networkCollector.poll().then((a) => (latestApps = a))]);
+  await Promise.all([lanScanner.scan(true), networkCollector.poll().then((a) => (latestApps = a))]);
+  lanScanner.attachDirectPcApps(latestApps);
   broadcastSnapshot();
 
   setInterval(async () => {
     try {
-      const [apps] = await Promise.all([networkCollector.poll(), lanScanner.scan()]);
+      const [apps] = await Promise.all([networkCollector.poll(), lanScanner.scan(false)]);
       latestApps = apps;
+      lanScanner.attachDirectPcApps(latestApps);
       broadcastSnapshot();
     } catch {
       // stay resilient
